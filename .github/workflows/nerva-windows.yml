@@ -63,11 +63,22 @@ jobs:
           version: ${{ env.LLVM_VERSION }}
 
       - name: Install flutter
-        uses: subosito/flutter-action@2783a3f08e1baf891508463f8c6653c258246225 # v2.12.0
-        with:
-          channel: "stable"
-          flutter-version: ${{ env.FLUTTER_VERSION }}
-          architecture: x64
+        # subosito/flutter-action falla desde 2026-12-11 en windows-2022 ("unzip: command not found"; igual en la
+        # nightly oficial de RustDesk). Se instala a mano en la misma ruta, verificando el SHA-256 publicado en
+        # releases_windows.json. Si se cambia FLUTTER_VERSION, actualizar el hash.
+        shell: pwsh
+        run: |
+          $root = "C:\hostedtoolcache\windows\flutter"
+          $name = "stable-${{ env.FLUTTER_VERSION }}-x64"
+          Invoke-WebRequest -Uri "https://storage.googleapis.com/flutter_infra_release/releases/stable/windows/flutter_windows_${{ env.FLUTTER_VERSION }}-stable.zip" -OutFile flutter.zip
+          if ((Get-FileHash flutter.zip -Algorithm SHA256).Hash -ne 'b8a7485acd3c6fb23a76b7ac09f89e8d93d62fbff7147c6f5f8c5686d949eeac') { throw 'flutter zip: SHA-256 mismatch' }
+          New-Item -ItemType Directory -Force -Path $root | Out-Null
+          7z x flutter.zip "-o$root" -y | Out-Null
+          Rename-Item -Path "$root\flutter" -NewName $name
+          Remove-Item flutter.zip
+          Add-Content $env:GITHUB_PATH "$root\$name\bin"
+          Add-Content $env:GITHUB_ENV "FLUTTER_ROOT=$root\$name"
+          & "$root\$name\bin\flutter.bat" --version
 
       - name: Replace engine with rustdesk custom flutter engine
         run: |
