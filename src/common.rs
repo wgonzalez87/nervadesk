@@ -2521,10 +2521,11 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
     ThrottledInterval::new(i)
 }
 
-// NERVA DESK: servidor propio. desk.devwdg.com publica hbbs/hbbr por WebSocket (/ws/id y /ws/relay) a
-// través del túnel de Cloudflare; "api-server" en https hace que los clientes usen wss://. Va en OVERWRITE para
-// todos los procesos (servicio, interfaz, CM) y el taller no lo puede cambiar. La clave es la PÚBLICA de nuestro hbbs.
-pub const NERVA_SERVIDOR: &str = "desk.devwdg.com";
+// NERVA DESK: servidor de conexión propio (hbbs/hbbr en el VPS, IP pública): conexiones directas entre PCs y relay
+// de respaldo. "api-server" apunta a la central (desk.devwdg.com/rd, responde 404) para que no busque el puerto 21114.
+// Va en OVERWRITE para todos los procesos (servicio, interfaz, CM) y el taller no lo puede cambiar.
+// La clave es la PÚBLICA de nuestro hbbs.
+pub const NERVA_SERVIDOR: &str = "conexion.devwdg.com";
 pub const NERVA_CLAVE_PUBLICA: &str = "96W459VomkLDK5Z6g4X6u66T4xdhiC3FdXCt3a0gcSs=";
 fn nerva_defaults() {
     let mut o = config::OVERWRITE_SETTINGS.write().unwrap();
@@ -2533,7 +2534,6 @@ fn nerva_defaults() {
         ("relay-server", NERVA_SERVIDOR),
         ("api-server", "https://desk.devwdg.com/rd"),
         ("key", NERVA_CLAVE_PUBLICA),
-        ("allow-websocket", "Y"),
     ] {
         o.insert(k.to_owned(), v.to_owned());
     }
