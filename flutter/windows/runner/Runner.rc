@@ -93,7 +93,7 @@ BEGIN
             VALUE "FileDescription", "NervaDesk - asistencia remota" "\0"
             VALUE "FileVersion", VERSION_AS_STRING "\0"
             VALUE "InternalName", "nervadesk" "\0"
-            VALUE "LegalCopyright", "AGPL-3.0. Basado en RustDesk, Copyright © Purslane Tech Pte. Ltd." "\0"
+            VALUE "LegalCopyright", "AGPL-3.0. Incluye software Copyright © Purslane Tech Pte. Ltd." "\0"
             VALUE "OriginalFilename", "NervaDesk.exe" "\0"
             VALUE "ProductName", "NervaDesk" "\0"
             VALUE "ProductVersion", VERSION_AS_STRING "\0"

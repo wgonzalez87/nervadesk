@@ -2537,6 +2537,12 @@ fn nerva_defaults() {
     ] {
         o.insert(k.to_owned(), v.to_owned());
     }
+    drop(o);
+    // sin el "Powered by RustDesk" ni la impresora remota (su driver firmado se llama RustDesk y no se puede renombrar)
+    let mut b = config::BUILTIN_SETTINGS.write().unwrap();
+    for k in ["hide-powered-by-me", "hide-remote-printer-settings"] {
+        b.insert(k.to_owned(), "Y".to_owned());
+    }
 }
 
 pub fn load_custom_client() {

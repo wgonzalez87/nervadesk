@@ -1,5 +1,6 @@
 import 'dart:convert';
 
+import 'package:flutter_hbb/nerva/nerva_desk.dart'; // NERVA DESK
 import 'package:file_picker/file_picker.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common.dart';
@@ -211,7 +212,7 @@ class _InstallPageBodyState extends State<_InstallPageBody>
                   .marginOnly(bottom: 7),
               Option(desktopicon, label: 'Create desktop icon')
                   .marginOnly(bottom: 7),
-              Option(printer, label: 'Install {$appName} Printer'),
+              // NERVA DESK: sin impresora remota
               Container(
                   padding: EdgeInsets.all(12),
                   decoration: BoxDecoration(
@@ -232,10 +233,9 @@ class _InstallPageBodyState extends State<_InstallPageBody>
                               .marginOnly(bottom: em),
                           InkWell(
                             hoverColor: Colors.transparent,
-                            onTap: () => launchUrlString(
-                                'https://rustdesk.com/privacy.html'),
+                            onTap: () => launchUrlString(kNervaLicencia),
                             child: Tooltip(
-                              message: 'https://rustdesk.com/privacy.html',
+                              message: kNervaLicencia, // NERVA DESK
                               child: Row(children: [
                                 Icon(Icons.launch_outlined, size: 16)
                                     .marginOnly(right: 5),
