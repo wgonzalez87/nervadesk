@@ -21,7 +21,7 @@ const String kNervaClaveApp = 'ytQ7VeWBO7NMvCiTlqs8-fKmSCTLplHE9EV9SmThcVY';
 const String kNervaOptTecnico = 'nerva-tecnico';
 const String kNervaOptEstado = 'nerva-tecnico-estado';
 const String kNervaOriginal = 'nerva-original';
-const String kNervaCodigoFuente = 'https://github.com/wgonzalez87/nerva-desk';
+const String kNervaCodigoFuente = 'https://github.com/wgonzalez87/nervadesk';
 const String kNervaLicencia = '$kNervaCentral/licencia';
 
 const List<String> kNervaIdiomas = ['es', 'it', 'fr', 'en'];
