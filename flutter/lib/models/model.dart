@@ -39,6 +39,7 @@ import 'package:file_picker/file_picker.dart';
 import 'package:vector_math/vector_math.dart' show Vector2;
 
 import '../common.dart';
+import '../nerva/nerva_desk.dart';
 import '../utils/image.dart' as img;
 import '../common/widgets/dialog.dart';
 import 'input_model.dart';
@@ -4140,6 +4141,7 @@ class FFI {
   }) {
     closed = false;
     if (isMobile) mobileReset();
+    NervaDesk.i.avisarSesion(id); // NERVA DESK
     assert(
         (!(isPortForward && isViewCamera)) &&
             (!(isViewCamera && isPortForward)) &&

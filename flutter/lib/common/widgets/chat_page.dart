@@ -1,5 +1,6 @@
 import 'package:dash_chat_2/dash_chat_2.dart';
 import 'package:flutter/material.dart';
+import 'package:flutter_hbb/nerva/nerva_desk.dart';
 import 'package:flutter_hbb/common.dart';
 import 'package:flutter_hbb/models/chat_model.dart';
 import 'package:get/get.dart';
@@ -146,6 +147,16 @@ class ChatPage extends StatelessWidget implements PageShape {
                           children: <Widget>[
                             Text(message.text,
                                 style: TextStyle(color: Colors.white)),
+                            if (message.customProperties?[kNervaOriginal] !=
+                                null) // NERVA DESK: original
+                              Text(
+                                message.customProperties![kNervaOriginal]
+                                    .toString(),
+                                style: TextStyle(
+                                    color: Colors.white70,
+                                    fontSize: 11,
+                                    fontStyle: FontStyle.italic),
+                              ).marginOnly(top: 4),
                             Text(
                               "${message.createdAt.hour}:${message.createdAt.minute.toString().padLeft(2, '0')}",
                               style: TextStyle(

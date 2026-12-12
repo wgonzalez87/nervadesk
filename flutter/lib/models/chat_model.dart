@@ -22,6 +22,7 @@ import '../common/widgets/overlay.dart';
 import '../desktop/pages/server_page.dart' show checkClickTime;
 import '../main.dart';
 import 'model.dart';
+import '../nerva/nerva_desk.dart';
 
 class MessageKey {
   final String peerId;
@@ -466,8 +467,10 @@ class ChatModel with ChangeNotifier {
       }
       chatUser = ChatUser(id: client.peerId, firstName: client.name);
     }
-    insertMessage(messagekey,
-        ChatMessage(text: text, user: chatUser, createdAt: DateTime.now()));
+    final nuevo =
+        ChatMessage(text: text, user: chatUser, createdAt: DateTime.now());
+    insertMessage(messagekey, nuevo);
+    _nervaTraducir(nuevo, id == clientModeID, peerId); // NERVA DESK
     if (id == clientModeID || _currentKey.peerId.isEmpty) {
       // client or invalid
       _currentKey = messagekey;
@@ -475,6 +478,22 @@ class ChatModel with ChangeNotifier {
     }
     latestReceivedKey = messagekey;
     notifyListeners();
+  }
+
+  // NERVA DESK: traduce el mensaje recibido al idioma de esta PC y deja el original abajo.
+  void _nervaTraducir(ChatMessage m, bool soyControlador, String peerId) {
+    final original = m.text;
+    NervaDesk.i
+        .traducirRecibido(original,
+            soyControlador: soyControlador, peerId: peerId)
+        .then((t) {
+      if (t == null) return;
+      m.customProperties = {...?m.customProperties, kNervaOriginal: original};
+      m.text = t;
+      try {
+        notifyListeners();
+      } catch (_) {}
+    });
   }
 
   void checkSend(VoidCallback callback) {
