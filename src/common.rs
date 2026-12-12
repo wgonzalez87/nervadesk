@@ -1186,6 +1186,12 @@ fn process_software_update_check_response(bytes: Bytes) -> ResultType<()> {
 // Because the url is always `https://api.rustdesk.com/version/latest`.
 #[tokio::main(flavor = "current_thread")]
 pub async fn do_check_software_update() -> hbb_common::ResultType<()> {
+    // NERVA DESK: no consultar versiones de RustDesk (instalaría RustDesk encima de Nerva Desk).
+    // Las actualizaciones de Nerva Desk van a ir por la central propia.
+    if true {
+        clear_software_update_url();
+        return Ok(());
+    }
     let (request, url) =
         hbb_common::version_check_request(hbb_common::VER_TYPE_RUSTDESK_CLIENT.to_string());
     let proxy_conf = Config::get_socks();
@@ -2515,7 +2521,26 @@ pub fn rustdesk_interval(i: Interval) -> ThrottledInterval {
     ThrottledInterval::new(i)
 }
 
+// NERVA DESK: servidor propio. desk.devwdg.com publica hbbs/hbbr por WebSocket (/ws/id y /ws/relay) a
+// través del túnel de Cloudflare; "api-server" en https hace que los clientes usen wss://. Va en OVERWRITE para
+// todos los procesos (servicio, interfaz, CM) y el taller no lo puede cambiar. La clave es la PÚBLICA de nuestro hbbs.
+pub const NERVA_SERVIDOR: &str = "desk.devwdg.com";
+pub const NERVA_CLAVE_PUBLICA: &str = "96W459VomkLDK5Z6g4X6u66T4xdhiC3FdXCt3a0gcSs=";
+fn nerva_defaults() {
+    let mut o = config::OVERWRITE_SETTINGS.write().unwrap();
+    for (k, v) in [
+        ("custom-rendezvous-server", NERVA_SERVIDOR),
+        ("relay-server", NERVA_SERVIDOR),
+        ("api-server", "https://desk.devwdg.com/rd"),
+        ("key", NERVA_CLAVE_PUBLICA),
+        ("allow-websocket", "Y"),
+    ] {
+        o.insert(k.to_owned(), v.to_owned());
+    }
+}
+
 pub fn load_custom_client() {
+    nerva_defaults();
     #[cfg(debug_assertions)]
     if let Ok(data) = std::fs::read_to_string("./custom.txt") {
         read_custom_client(data.trim());
@@ -2614,6 +2639,7 @@ pub fn get_dst_align_rgba() -> usize {
 }
 
 pub fn read_custom_client(config: &str) {
+    nerva_defaults();
     let Ok(data) = decode64(config) else {
         log::error!("Failed to decode custom client config");
         return;
