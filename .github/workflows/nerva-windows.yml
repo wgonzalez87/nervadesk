@@ -207,6 +207,9 @@ jobs:
       - name: Build msi
         run: |
           pushd ./res/msi
+          # imágenes del instalador (banner y panel del diálogo): preprocess.py las toma si existen
+          New-Item -ItemType Directory -Force ./Package/Resources | Out-Null
+          Copy-Item ../nerva/WixUIBannerBmp.bmp, ../nerva/WixUIDialogBmp.bmp ./Package/Resources/ -Force
           python preprocess.py --arp -d ../../rustdesk --app-name NervaDesk --manufacturer NervaDesk
           # la licencia de RustDesk que trae el instalador es un acuerdo de Purslane: va la nota AGPL de NervaDesk
           Copy-Item ../nerva/License.rtf ./Package/License.rtf -Force
