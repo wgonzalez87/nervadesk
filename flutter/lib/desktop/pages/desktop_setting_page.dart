@@ -1,3 +1,4 @@
+import 'package:flutter_hbb/nerva/nerva_desk.dart'; // NERVA DESK
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io';
@@ -2663,15 +2664,15 @@ class _AboutState extends State<_About> {
                       .marginSymmetric(vertical: 4.0)),
               InkWell(
                   onTap: () {
-                    launchUrlString('https://rustdesk.com/privacy.html');
+                    launchUrlString(kNervaCodigoFuente); // NERVA DESK
                   },
                   child: Text(
-                    translate('Privacy Statement'),
+                    nt('codigo_fuente'),
                     style: linkStyle,
                   ).marginSymmetric(vertical: 4.0)),
               InkWell(
                   onTap: () {
-                    launchUrlString('https://rustdesk.com');
+                    launchUrlString(kNervaCentral); // NERVA DESK
                   },
                   child: Text(
                     translate('Website'),

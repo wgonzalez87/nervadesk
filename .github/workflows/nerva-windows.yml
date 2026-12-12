@@ -57,6 +57,14 @@ jobs:
           name: bridge-artifact
           path: ./
 
+      - name: Nerva - nombre de la app
+        # APP_NAME vive en el submódulo hbb_common (upstream): se cambia acá antes de compilar. Con otro nombre RustDesk
+        # se comporta como "cliente personalizado": carpeta de configuración, servicio, esquema nervadesk:// y textos.
+        shell: bash
+        run: |
+          sed -i 's/\(APP_NAME: RwLock<String> = RwLock::new("\)RustDesk"/\1NervaDesk"/' libs/hbb_common/src/config.rs
+          grep -q 'APP_NAME: RwLock<String> = RwLock::new("NervaDesk"' libs/hbb_common/src/config.rs || { echo "::error::no se pudo cambiar APP_NAME"; exit 1; }
+
       - name: Install LLVM and Clang
         uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
         with:
@@ -140,6 +148,8 @@ jobs:
         run: |
           python3 .\build.py --portable --flutter --skip-portable-pack --hwcodec --vram
           mv ./flutter/build/windows/x64/runner/Release ./rustdesk
+          # el instalador y el servicio buscan <APP_NAME>.exe
+          Rename-Item ./rustdesk/rustdesk.exe NervaDesk.exe
 
           Invoke-WebRequest -Uri https://github.com/rustdesk-org/rdev/releases/download/usbmmidd_v2/usbmmidd_v2.zip -OutFile usbmmidd_v2.zip
           if ((Get-FileHash usbmmidd_v2.zip -Algorithm SHA256).Hash -ne '629b51e9944762bae73948171c65d09a79595cf4c771a82ebc003fbba5b24f51') { throw 'usbmmidd_v2.zip: SHA-256 mismatch' }
@@ -184,7 +194,7 @@ jobs:
           sed -i '/dpiAware/d' res/manifest.xml
           pushd ./libs/portable
           pip3 install -r requirements.txt
-          python3 ./generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/rustdesk.exe
+          python3 ./generate.py -f ../../rustdesk/ -o . -e ../../rustdesk/NervaDesk.exe
           popd
           mkdir -p ./SignOutput
           mv ./target/release/rustdesk-portable-packer.exe ./SignOutput/${{ env.APP_NAME }}-${{ env.VERSION }}-x86_64-unsigned.exe
@@ -197,7 +207,9 @@ jobs:
       - name: Build msi
         run: |
           pushd ./res/msi
-          python preprocess.py --arp -d ../../rustdesk
+          python preprocess.py --arp -d ../../rustdesk --app-name NervaDesk --manufacturer NervaDesk
+          # la licencia de RustDesk que trae el instalador es un acuerdo de Purslane: va la nota AGPL de NervaDesk
+          Copy-Item ../nerva/License.rtf ./Package/License.rtf -Force
           nuget restore msi.sln
           msbuild msi.sln -p:Configuration=Release -p:Platform=x64 /p:TargetVersion=Windows10
           $msi = Get-ChildItem ./Package/bin/*/Release/en-us/Package.msi | Select-Object -First 1

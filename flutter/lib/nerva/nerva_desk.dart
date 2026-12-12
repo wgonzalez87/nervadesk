@@ -21,6 +21,7 @@ const String kNervaClaveApp = 'ytQ7VeWBO7NMvCiTlqs8-fKmSCTLplHE9EV9SmThcVY';
 const String kNervaOptTecnico = 'nerva-tecnico';
 const String kNervaOptEstado = 'nerva-tecnico-estado';
 const String kNervaOriginal = 'nerva-original';
+const String kNervaCodigoFuente = 'https://github.com/wgonzalez87/nerva-desk';
 
 const List<String> kNervaIdiomas = ['es', 'it', 'fr', 'en'];
 const Map<String, String> kNervaNombreIdioma = {
@@ -43,6 +44,12 @@ String nervaIdioma() {
 }
 
 const Map<String, Map<String, String>> _textos = {
+  'codigo_fuente': {
+    'es': 'Código fuente (AGPL-3.0)',
+    'it': 'Codice sorgente (AGPL-3.0)',
+    'fr': 'Code source (AGPL-3.0)',
+    'en': 'Source code (AGPL-3.0)'
+  },
   'titulo': {
     'es': 'Soporte Nerva',
     'it': 'Assistenza Nerva',
