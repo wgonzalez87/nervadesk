@@ -2,7 +2,7 @@
 # Basada en el job build-for-windows-flutter de flutter-build.yml (RustDesk 1.5.5). Al traer cambios de upstream,
 # revisar que las versiones de env y los pasos sigan iguales a los de ese job.
 # Sale SIN firmar: no se entrega a clientes. La firma se agrega cuando haya certificado (input "sign").
-name: Nerva Desk - Windows
+name: NervaDesk - Windows
 
 on:
   workflow_dispatch:

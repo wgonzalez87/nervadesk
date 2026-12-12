@@ -10,7 +10,7 @@ Sitio: <https://desk.devwdg.com>
 
 ## Compilación (Windows)
 
-Actions → **Nerva Desk - Windows** → *Run workflow*. Genera el instalador `.msi` y el ejecutable portable.
+Actions → **NervaDesk - Windows** → *Run workflow*. Genera el instalador `.msi` y el ejecutable portable.
 Los iconos y gráficos de la marca se generan con `res/nerva/marca.py`.
 
 ## Licencia
