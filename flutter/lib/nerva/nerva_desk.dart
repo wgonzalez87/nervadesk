@@ -93,13 +93,18 @@ const Map<String, Map<String, String>> _textos = {
     'fr': 'Demander de l\'assistance',
     'en': 'Request assistance'
   },
-  'mensaje': {
-    'es': 'Mensaje para el técnico (opcional)',
-    'it': 'Messaggio per il tecnico (facoltativo)',
-    'fr': 'Message pour le technicien (facultatif)',
-    'en': 'Message for the technician (optional)'
+  'confirmarPedido': {
+    'es': '¿Desea solicitar asistencia al técnico?',
+    'it': 'Vuole richiedere l\'assistenza del tecnico?',
+    'fr': 'Voulez-vous demander l\'assistance du technicien ?',
+    'en': 'Do you want to request assistance from the technician?'
   },
-  'enviar': {'es': 'Enviar', 'it': 'Invia', 'fr': 'Envoyer', 'en': 'Send'},
+  'confirmar': {
+    'es': 'Confirmar',
+    'it': 'Conferma',
+    'fr': 'Confirmer',
+    'en': 'Confirm'
+  },
   'cancelar': {
     'es': 'Cancelar',
     'it': 'Annulla',
@@ -288,14 +293,14 @@ class NervaDesk {
     }
   }
 
-  Future<void> pedir(String mensaje) async {
+  Future<void> pedir() async {
     if (enviando.value) return;
     enviando.value = true;
     pedidoError.value = '';
     try {
       final id = await _id();
       final r = await _req('POST', '/api/pedido',
-          cuerpo: {'id': id, 'mensaje': mensaje, 'idioma': nervaIdioma()});
+          cuerpo: {'id': id, 'idioma': nervaIdioma()});
       if (r.statusCode == 200) {
         final j = _json(r);
         _pedidoN = (j['n'] as num?)?.toInt();

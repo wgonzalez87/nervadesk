@@ -161,30 +161,20 @@ class _NervaPanelState extends State<NervaPanel> {
   }
 
   void _dialogoPedido() {
-    final c = TextEditingController();
     gFFI.dialogManager.show((setState, close, context) {
-      Future<void> enviar() async {
+      Future<void> confirmar() async {
         close();
-        await n.pedir(c.text.trim());
+        await n.pedir();
       }
 
       return CustomAlertDialog(
         title: Text(nt('solicitar')),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 420),
-          child: TextField(
-            controller: c,
-            autofocus: true,
-            maxLength: 300,
-            minLines: 2,
-            maxLines: 4,
-            decoration: InputDecoration(labelText: nt('mensaje')),
-          ),
-        ),
+        content: Text(nt('confirmarPedido')),
         actions: [
           dialogButton(nt('cancelar'), onPressed: close, isOutline: true),
-          dialogButton(nt('enviar'), onPressed: enviar),
+          dialogButton(nt('confirmar'), onPressed: confirmar),
         ],
+        onSubmit: confirmar,
         onCancel: close,
       );
     });
