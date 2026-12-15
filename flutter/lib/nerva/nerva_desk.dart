@@ -1,7 +1,9 @@
 // NERVA DESK: soporte remoto para los talleres Nerva, contra la central propia (desk.devwdg.com).
 // - Taller: ve si el técnico está disponible y pide asistencia con un botón.
 // - Técnico (con su clave cargada): estado Disponible/Ocupado, pedidos y agenda de talleres.
-// - Chat: cada lado traduce lo que RECIBE al idioma de su Windows (es/it/fr/en), vía la central.
+// - Chat de la sesión: cada lado traduce lo que RECIBE al idioma de su Windows (es/it/fr/en), vía la central.
+// - Chat sin conexión (taller ↔ soporte y equipo de técnicos): nerva_chat.dart.
+// Toda la interfaz (taller y técnico) sigue el idioma de la PC.
 import 'dart:async';
 import 'dart:convert';
 import 'dart:io' show Platform;
@@ -155,9 +157,475 @@ const Map<String, Map<String, String>> _textos = {
     'fr': 'Original',
     'en': 'Original'
   },
+  // ---- chat (taller) ----
+  'chatTitulo': {
+    'es': 'Chat con el soporte Nerva',
+    'it': 'Chat con l\'assistenza Nerva',
+    'fr': 'Discussion avec le support Nerva',
+    'en': 'Chat with Nerva Support'
+  },
+  'chatAyuda': {
+    'es':
+        'Escriba aquí su consulta. Puede adjuntar fotos, videos y archivos con el clip o arrastrándolos a esta ventana.',
+    'it':
+        'Scriva qui la sua domanda. Può allegare foto, video e file con la graffetta o trascinandoli in questa finestra.',
+    'fr':
+        'Écrivez votre question ici. Vous pouvez joindre des photos, des vidéos et des fichiers avec le trombone ou en les faisant glisser dans cette fenêtre.',
+    'en':
+        'Type your question here. You can attach photos, videos and files with the paperclip or by dragging them into this window.'
+  },
+  'chatNoHabilitado': {
+    'es':
+        'El chat no está disponible en este equipo. Pida al técnico que restablezca el acceso de este ID.',
+    'it':
+        'La chat non è disponibile su questo computer. Chieda al tecnico di ripristinare l\'accesso di questo ID.',
+    'fr':
+        'La discussion n\'est pas disponible sur cet ordinateur. Demandez au technicien de rétablir l\'accès de cet ID.',
+    'en':
+        'Chat is not available on this computer. Ask the technician to reset access for this ID.'
+  },
+  'escribir': {
+    'es': 'Escriba un mensaje',
+    'it': 'Scriva un messaggio',
+    'fr': 'Écrivez un message',
+    'en': 'Type a message'
+  },
+  'enviar': {'es': 'Enviar', 'it': 'Invia', 'fr': 'Envoyer', 'en': 'Send'},
+  'adjuntar': {
+    'es': 'Adjuntar archivo',
+    'it': 'Allega file',
+    'fr': 'Joindre un fichier',
+    'en': 'Attach file'
+  },
+  'subiendo': {
+    'es': 'Enviando',
+    'it': 'Invio di',
+    'fr': 'Envoi de',
+    'en': 'Sending'
+  },
+  'nuevoMensaje': {
+    'es': 'Nuevo mensaje del soporte Nerva',
+    'it': 'Nuovo messaggio dall\'assistenza Nerva',
+    'fr': 'Nouveau message du support Nerva',
+    'en': 'New message from Nerva Support'
+  },
+  'muyGrande': {
+    'es': 'supera los 95 MB y no se puede enviar.',
+    'it': 'supera i 95 MB e non può essere inviato.',
+    'fr': 'dépasse 95 Mo et ne peut pas être envoyé.',
+    'en': 'is larger than 95 MB and cannot be sent.'
+  },
+  'noEnviado': {
+    'es': 'No se pudo enviar.',
+    'it': 'Invio non riuscito.',
+    'fr': 'Échec de l\'envoi.',
+    'en': 'Could not be sent.'
+  },
+  'noDescargado': {
+    'es': 'No se pudo descargar el archivo.',
+    'it': 'Impossibile scaricare il file.',
+    'fr': 'Impossible de télécharger le fichier.',
+    'en': 'The file could not be downloaded.'
+  },
+  'guardadoDescargas': {
+    'es': 'Guardado en Descargas\\NervaDesk.',
+    'it': 'Salvato in Download\\NervaDesk.',
+    'fr': 'Enregistré dans Téléchargements\\NervaDesk.',
+    'en': 'Saved to Downloads\\NervaDesk.'
+  },
+  'hoy': {'es': 'Hoy', 'it': 'Oggi', 'fr': 'Aujourd\'hui', 'en': 'Today'},
+  'ayer': {'es': 'Ayer', 'it': 'Ieri', 'fr': 'Hier', 'en': 'Yesterday'},
+  'traduciendo': {
+    'es': 'Traduciendo…',
+    'it': 'Traduzione…',
+    'fr': 'Traduction…',
+    'en': 'Translating…'
+  },
+  'verOriginal': {
+    'es': 'Ver original',
+    'it': 'Vedi originale',
+    'fr': 'Voir l\'original',
+    'en': 'Show original'
+  },
+  // ---- técnico ----
+  't_titulo': {
+    'es': 'Soporte Nerva · técnico',
+    'it': 'Assistenza Nerva · tecnico',
+    'fr': 'Support Nerva · technicien',
+    'en': 'Nerva Support · technician'
+  },
+  't_acceso': {
+    'es': 'Acceso técnico',
+    'it': 'Accesso tecnico',
+    'fr': 'Accès technicien',
+    'en': 'Technician access'
+  },
+  't_clave': {
+    'es': 'Clave de técnico',
+    'it': 'Chiave del tecnico',
+    'fr': 'Clé du technicien',
+    'en': 'Technician key'
+  },
+  't_entrar': {'es': 'Entrar', 'it': 'Accedi', 'fr': 'Entrer', 'en': 'Sign in'},
+  't_faltaClave': {
+    'es': 'Falta la clave',
+    'it': 'Manca la chiave',
+    'fr': 'Clé manquante',
+    'en': 'Key missing'
+  },
+  't_claveIncorrecta': {
+    'es': 'Clave incorrecta',
+    'it': 'Chiave errata',
+    'fr': 'Clé incorrecte',
+    'en': 'Wrong key'
+  },
+  't_centralError': {
+    'es': 'La central respondió {n}',
+    'it': 'Il server ha risposto {n}',
+    'fr': 'Le serveur a répondu {n}',
+    'en': 'The server answered {n}'
+  },
+  't_sinCentral': {
+    'es': 'Sin conexión con la central',
+    'it': 'Nessuna connessione al server',
+    'fr': 'Pas de connexion au serveur',
+    'en': 'No connection to the server'
+  },
+  't_claveMala': {
+    'es': 'La central rechazó la clave',
+    'it': 'Il server ha rifiutato la chiave',
+    'fr': 'Le serveur a refusé la clé',
+    'en': 'The server rejected the key'
+  },
+  't_conectando': {
+    'es': 'Conectando…',
+    'it': 'Connessione…',
+    'fr': 'Connexion…',
+    'en': 'Connecting…'
+  },
+  't_teVen': {
+    'es': 'Los talleres te ven: ',
+    'it': 'Le officine ti vedono: ',
+    'fr': 'Les ateliers vous voient : ',
+    'en': 'Workshops see you as: '
+  },
+  't_disponible': {
+    'es': 'Disponible',
+    'it': 'Disponibile',
+    'fr': 'Disponible',
+    'en': 'Available'
+  },
+  't_ocupado': {'es': 'Ocupado', 'it': 'Occupato', 'fr': 'Occupé', 'en': 'Busy'},
+  't_fuera': {
+    'es': 'fuera de línea',
+    'it': 'non in linea',
+    'fr': 'hors ligne',
+    'en': 'offline'
+  },
+  't_desconectado': {
+    'es': 'Fuera de línea',
+    'it': 'Non in linea',
+    'fr': 'Hors ligne',
+    'en': 'Offline'
+  },
+  't_enLinea': {
+    'es': 'en línea',
+    'it': 'in linea',
+    'fr': 'en ligne',
+    'en': 'online'
+  },
+  't_agenda': {
+    'es': 'Agenda de talleres',
+    'it': 'Rubrica officine',
+    'fr': 'Carnet des ateliers',
+    'en': 'Workshop directory'
+  },
+  't_agendaBoton': {
+    'es': 'Agenda',
+    'it': 'Rubrica',
+    'fr': 'Carnet',
+    'en': 'Directory'
+  },
+  't_chatCelular': {
+    'es': 'Chat en el celular',
+    'it': 'Chat sul telefono',
+    'fr': 'Discussion sur le téléphone',
+    'en': 'Chat on the phone'
+  },
+  't_salir': {
+    'es': 'Salir del modo técnico',
+    'it': 'Esci dalla modalità tecnico',
+    'fr': 'Quitter le mode technicien',
+    'en': 'Leave technician mode'
+  },
+  't_pedidos': {
+    'es': 'Pedidos',
+    'it': 'Richieste',
+    'fr': 'Demandes',
+    'en': 'Requests'
+  },
+  't_pedidosTitulo': {
+    'es': 'Pedidos de asistencia',
+    'it': 'Richieste di assistenza',
+    'fr': 'Demandes d\'assistance',
+    'en': 'Assistance requests'
+  },
+  't_sinPedidos': {
+    'es': 'No hay pedidos en los últimos 7 días.',
+    'it': 'Nessuna richiesta negli ultimi 7 giorni.',
+    'fr': 'Aucune demande ces 7 derniers jours.',
+    'en': 'No requests in the last 7 days.'
+  },
+  't_cerrar': {'es': 'Cerrar', 'it': 'Chiudi', 'fr': 'Fermer', 'en': 'Close'},
+  't_sinAgendar': {
+    'es': 'Sin agendar',
+    'it': 'Non in rubrica',
+    'fr': 'Hors carnet',
+    'en': 'Not in directory'
+  },
+  't_agendar': {
+    'es': 'Agendar',
+    'it': 'Aggiungi',
+    'fr': 'Ajouter',
+    'en': 'Add'
+  },
+  't_marcarAtendido': {
+    'es': 'Marcar atendido',
+    'it': 'Segna come gestita',
+    'fr': 'Marquer comme traitée',
+    'en': 'Mark as handled'
+  },
+  't_conectar': {
+    'es': 'Conectar',
+    'it': 'Connetti',
+    'fr': 'Connecter',
+    'en': 'Connect'
+  },
+  't_pNuevo': {'es': 'Nuevo', 'it': 'Nuova', 'fr': 'Nouvelle', 'en': 'New'},
+  't_pVisto': {'es': 'Visto', 'it': 'Vista', 'fr': 'Vue', 'en': 'Seen'},
+  't_pConectando': {
+    'es': 'Conectando',
+    'it': 'In connessione',
+    'fr': 'Connexion',
+    'en': 'Connecting'
+  },
+  't_pAtendido': {
+    'es': 'Atendido',
+    'it': 'Gestita',
+    'fr': 'Traitée',
+    'en': 'Handled'
+  },
+  't_recien': {
+    'es': 'recién',
+    'it': 'adesso',
+    'fr': 'à l\'instant',
+    'en': 'just now'
+  },
+  't_haceMin': {
+    'es': 'hace {n} min',
+    'it': '{n} min fa',
+    'fr': 'il y a {n} min',
+    'en': '{n} min ago'
+  },
+  't_haceH': {
+    'es': 'hace {n} h',
+    'it': '{n} h fa',
+    'fr': 'il y a {n} h',
+    'en': '{n} h ago'
+  },
+  't_haceD': {
+    'es': 'hace {n} d',
+    'it': '{n} g fa',
+    'fr': 'il y a {n} j',
+    'en': '{n} d ago'
+  },
+  't_sinTalleres': {
+    'es': 'Todavía no hay talleres agendados.',
+    'it': 'Nessuna officina in rubrica.',
+    'fr': 'Aucun atelier dans le carnet.',
+    'en': 'No workshops in the directory yet.'
+  },
+  't_editar': {
+    'es': 'Editar',
+    'it': 'Modifica',
+    'fr': 'Modifier',
+    'en': 'Edit'
+  },
+  't_equiposSinAgendar': {
+    'es': 'Equipos con NervaDesk sin agendar',
+    'it': 'Computer con NervaDesk non in rubrica',
+    'fr': 'Ordinateurs avec NervaDesk hors carnet',
+    'en': 'Computers with NervaDesk not in the directory'
+  },
+  't_visto': {'es': 'Visto', 'it': 'Visto', 'fr': 'Vu', 'en': 'Seen'},
+  't_agregar': {
+    'es': 'Agregar',
+    'it': 'Aggiungi',
+    'fr': 'Ajouter',
+    'en': 'Add'
+  },
+  't_idMal': {
+    'es': 'El ID tiene que ser el número que muestra NervaDesk',
+    'it': 'L\'ID deve essere il numero mostrato da NervaDesk',
+    'fr': 'L\'ID doit être le numéro affiché par NervaDesk',
+    'en': 'The ID must be the number shown by NervaDesk'
+  },
+  't_faltaNombre': {
+    'es': 'Falta el nombre del taller',
+    'it': 'Manca il nome dell\'officina',
+    'fr': 'Il manque le nom de l\'atelier',
+    'en': 'Workshop name missing'
+  },
+  't_noGuardo': {
+    'es': 'La central no lo guardó. Probá de nuevo.',
+    'it': 'Il server non l\'ha salvato. Riprova.',
+    'fr': 'Le serveur ne l\'a pas enregistré. Réessayez.',
+    'en': 'The server did not save it. Try again.'
+  },
+  't_editarTaller': {
+    'es': 'Editar taller',
+    'it': 'Modifica officina',
+    'fr': 'Modifier l\'atelier',
+    'en': 'Edit workshop'
+  },
+  't_agendarTaller': {
+    'es': 'Agendar taller',
+    'it': 'Aggiungi officina',
+    'fr': 'Ajouter un atelier',
+    'en': 'Add workshop'
+  },
+  't_idNerva': {
+    'es': 'ID de NervaDesk',
+    'it': 'ID NervaDesk',
+    'fr': 'ID NervaDesk',
+    'en': 'NervaDesk ID'
+  },
+  't_taller': {
+    'es': 'Taller',
+    'it': 'Officina',
+    'fr': 'Atelier',
+    'en': 'Workshop'
+  },
+  't_pais': {'es': 'País', 'it': 'Paese', 'fr': 'Pays', 'en': 'Country'},
+  't_idiomaTaller': {
+    'es': 'Idioma del taller',
+    'it': 'Lingua dell\'officina',
+    'fr': 'Langue de l\'atelier',
+    'en': 'Workshop language'
+  },
+  't_segunWindows': {
+    'es': 'Según su Windows',
+    'it': 'Secondo il suo Windows',
+    'fr': 'Selon son Windows',
+    'en': 'Same as its Windows'
+  },
+  't_borrar': {
+    'es': 'Borrar',
+    'it': 'Elimina',
+    'fr': 'Supprimer',
+    'en': 'Delete'
+  },
+  't_guardar': {
+    'es': 'Guardar',
+    'it': 'Salva',
+    'fr': 'Enregistrer',
+    'en': 'Save'
+  },
+  // ---- chat (técnico) ----
+  't_elegir': {
+    'es': 'Elegí una conversación',
+    'it': 'Scegli una conversazione',
+    'fr': 'Choisissez une conversation',
+    'en': 'Choose a conversation'
+  },
+  't_nueva': {
+    'es': 'Nueva conversación',
+    'it': 'Nuova conversazione',
+    'fr': 'Nouvelle conversation',
+    'en': 'New conversation'
+  },
+  't_privado': {
+    'es': 'Mensaje privado a ',
+    'it': 'Messaggio privato a ',
+    'fr': 'Message privé à ',
+    'en': 'Private message to '
+  },
+  't_canalNuevo': {
+    'es': 'Canal nuevo',
+    'it': 'Nuovo canale',
+    'fr': 'Nouveau canal',
+    'en': 'New channel'
+  },
+  't_nombreCanal': {
+    'es': 'Nombre del canal',
+    'it': 'Nome del canale',
+    'fr': 'Nom du canal',
+    'en': 'Channel name'
+  },
+  't_chatTaller': {
+    'es': 'Chat con un taller',
+    'it': 'Chat con un\'officina',
+    'fr': 'Discussion avec un atelier',
+    'en': 'Chat with a workshop'
+  },
+  't_abrir': {'es': 'Abrir', 'it': 'Apri', 'fr': 'Ouvrir', 'en': 'Open'},
+  't_equipo': {'es': 'Equipo', 'it': 'Squadra', 'fr': 'Équipe', 'en': 'Team'},
+  't_talleres': {
+    'es': 'Talleres',
+    'it': 'Officine',
+    'fr': 'Ateliers',
+    'en': 'Workshops'
+  },
+  't_sinConvTalleres': {
+    'es': 'Todavía no hay conversaciones con talleres.',
+    'it': 'Ancora nessuna conversazione con le officine.',
+    'fr': 'Pas encore de discussion avec les ateliers.',
+    'en': 'No workshop conversations yet.'
+  },
+  't_restablecer': {
+    'es': 'Restablecer el acceso al chat',
+    'it': 'Ripristina l\'accesso alla chat',
+    'fr': 'Rétablir l\'accès à la discussion',
+    'en': 'Reset chat access'
+  },
+  't_restablecido': {
+    'es': 'Listo. El chat del taller se vuelve a habilitar solo en unos minutos.',
+    'it': 'Fatto. La chat dell\'officina si riattiva da sola tra pochi minuti.',
+    'fr':
+        'C\'est fait. La discussion de l\'atelier se réactive toute seule dans quelques minutes.',
+    'en': 'Done. The workshop chat re-enables itself in a few minutes.'
+  },
+  't_sinChat': {
+    'es':
+        'Este taller todavía no tiene la versión de NervaDesk con chat y no va a ver los mensajes. Igual podés conectarte.',
+    'it':
+        'Questa officina non ha ancora la versione di NervaDesk con la chat e non vedrà i messaggi. Puoi comunque collegarti.',
+    'fr':
+        'Cet atelier n\'a pas encore la version de NervaDesk avec la discussion et ne verra pas les messages. Vous pouvez quand même vous connecter.',
+    'en':
+        'This workshop does not have the NervaDesk version with chat yet and will not see the messages. You can still connect.'
+  },
+  't_vacio': {
+    'es': 'Todavía no hay mensajes.',
+    'it': 'Ancora nessun messaggio.',
+    'fr': 'Pas encore de messages.',
+    'en': 'No messages yet.'
+  },
+  't_escribir': {
+    'es': 'Escribí un mensaje',
+    'it': 'Scrivi un messaggio',
+    'fr': 'Écrivez un message',
+    'en': 'Type a message'
+  },
+  't_mensajeDe': {
+    'es': 'Mensaje de ',
+    'it': 'Messaggio da ',
+    'fr': 'Message de ',
+    'en': 'Message from '
+  },
 };
 
-/// Texto de la interfaz del taller en el idioma de esta PC.
+/// Texto de la interfaz en el idioma de esta PC.
 String nt(String clave) {
   final t = _textos[clave];
   if (t == null) return clave;
@@ -205,7 +673,10 @@ class NervaDesk {
   final Map<String, Future<void>> _filas = {};
 
   Future<http.Response> _req(String metodo, String ruta,
-      {Map<String, dynamic>? cuerpo, bool tecnico = false, String? clave}) {
+      {Map<String, dynamic>? cuerpo,
+      bool tecnico = false,
+      String? clave,
+      String? taller}) {
     final h = <String, String>{
       'Content-Type': 'application/json; charset=utf-8',
       'User-Agent': 'NervaDesk',
@@ -214,6 +685,7 @@ class NervaDesk {
       h['X-ND-Tecnico'] = clave ?? claveTecnico;
     } else {
       h['X-ND-Clave'] = kNervaClaveApp;
+      if (taller != null) h['X-ND-Taller'] = taller;
     }
     final uri = Uri.parse('$kNervaCentral$ruta');
     final listo = Completer<http.Response>();
@@ -249,6 +721,14 @@ class NervaDesk {
     }
     return _miId;
   }
+
+  // Para el chat (nerva_chat.dart): mismos pedidos, misma fila y mismo proxy.
+  // taller: token del chat de este equipo (cabecera X-ND-Taller).
+  Future<http.Response> central(String metodo, String ruta,
+          {Map<String, dynamic>? cuerpo, bool tecnico = false, String? taller}) =>
+      _req(metodo, ruta, cuerpo: cuerpo, tecnico: tecnico, taller: taller);
+  Map<String, dynamic> json(http.Response r) => _json(r);
+  Future<String> miId() => _id();
 
   /// Arranca la consulta periódica (ventana principal).
   void iniciar() {
@@ -450,12 +930,14 @@ class NervaDesk {
   /// Verifica la clave contra la central y, si anda, la guarda. Devuelve el error o null.
   Future<String?> activarTecnico(String clave) async {
     clave = clave.trim();
-    if (clave.isEmpty) return 'Falta la clave';
+    if (clave.isEmpty) return nt('t_faltaClave');
     try {
       final r = await _req('GET', '/api/tecnico/pedidos',
           tecnico: true, clave: clave);
-      if (r.statusCode == 401) return 'Clave incorrecta';
-      if (r.statusCode != 200) return 'La central respondió ${r.statusCode}';
+      if (r.statusCode == 401) return nt('t_claveIncorrecta');
+      if (r.statusCode != 200) {
+        return nt('t_centralError').replaceAll('{n}', '${r.statusCode}');
+      }
     } catch (_) {
       return nt('sincentral');
     }

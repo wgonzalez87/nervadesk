@@ -1,16 +1,19 @@
 // NERVA DESK: tarjeta "Soporte Nerva" del panel izquierdo y sus diálogos.
-// Taller: estado del técnico + "Solicitar asistencia". Técnico: Disponible/Ocupado, pedidos y agenda.
-// La interfaz del técnico queda en español (la usa solo él); la del taller sigue el idioma de la PC.
+// Taller: estado del técnico, globito de chat y "Solicitar asistencia".
+// Técnico: Disponible/Ocupado, pedidos, chat (pestaña) y agenda. Todo en el idioma de la PC (es/it/fr/en).
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:url_launcher/url_launcher.dart';
 
 import '../common.dart';
+import 'nerva_chat.dart';
 import 'nerva_desk.dart';
 
 const Color _kVerde = Color(0xFF3FB950);
 const Color _kAmbar = Color(0xFFD29922);
 const Color _kGris = Color(0xFF8B949E);
 const Color _kRojo = Color(0xFFE5534B);
+const Color _kAzul = Color(0xFF008ACE);
 
 Color _colorEstado(String e) {
   if (e == 'disponible') return _kVerde;
@@ -23,20 +26,20 @@ String _haceCuanto(dynamic ms) {
   if (ms is! num) return '';
   final d = DateTime.now()
       .difference(DateTime.fromMillisecondsSinceEpoch(ms.toInt()));
-  if (d.inMinutes < 1) return 'recién';
-  if (d.inMinutes < 60) return 'hace ${d.inMinutes} min';
-  if (d.inHours < 24) return 'hace ${d.inHours} h';
-  return 'hace ${d.inDays} d';
+  if (d.inMinutes < 1) return nt('t_recien');
+  if (d.inMinutes < 60) return nt('t_haceMin').replaceAll('{n}', '${d.inMinutes}');
+  if (d.inHours < 24) return nt('t_haceH').replaceAll('{n}', '${d.inHours}');
+  return nt('t_haceD').replaceAll('{n}', '${d.inDays}');
 }
 
 String _idBonito(String id) =>
     id.replaceAllMapped(RegExp(r'(\d{3})(?=\d)'), (m) => '${m[1]} ');
 
 const Map<String, String> _kEstadoPedido = {
-  'enviado': 'Nuevo',
-  'visto': 'Visto',
-  'conectando': 'Conectando',
-  'atendido': 'Atendido',
+  'enviado': 't_pNuevo',
+  'visto': 't_pVisto',
+  'conectando': 't_pConectando',
+  'atendido': 't_pAtendido',
 };
 
 class NervaPanel extends StatefulWidget {
@@ -48,11 +51,13 @@ class NervaPanel extends StatefulWidget {
 
 class _NervaPanelState extends State<NervaPanel> {
   final NervaDesk n = NervaDesk.i;
+  final NervaChat c = NervaChat.i;
 
   @override
   void initState() {
     super.initState();
     n.iniciar();
+    c.iniciar();
   }
 
   @override
@@ -87,7 +92,11 @@ class _NervaPanelState extends State<NervaPanel> {
       child: Row(
         mainAxisAlignment: MainAxisAlignment.spaceBetween,
         children: [
-          Text(titulo, style: TextStyle(fontSize: 14, color: tenue)),
+          Flexible(
+            child: Text(titulo,
+                overflow: TextOverflow.ellipsis,
+                style: TextStyle(fontSize: 14, color: tenue)),
+          ),
           PopupMenuButton<String>(
             padding: EdgeInsets.zero,
             iconSize: 16,
@@ -101,7 +110,7 @@ class _NervaPanelState extends State<NervaPanel> {
     );
   }
 
-  Widget _lineaEstado(String texto, Color color) {
+  Widget _lineaEstado(String texto, Color color, {Widget? fin}) {
     return Row(
       children: [
         Container(
@@ -115,8 +124,46 @@ class _NervaPanelState extends State<NervaPanel> {
               style: const TextStyle(fontSize: 13),
               overflow: TextOverflow.ellipsis),
         ),
+        if (fin != null) fin,
       ],
-    ).marginOnly(top: 4, bottom: 8);
+    ).marginOnly(top: 4, bottom: fin == null ? 8 : 4);
+  }
+
+  /// Globito de chat (con la cantidad de mensajes sin leer).
+  Widget _globo({required String tooltip}) {
+    return Obx(() {
+      final sl = c.sinLeer.value;
+      return Tooltip(
+        message: tooltip,
+        child: InkWell(
+          borderRadius: BorderRadius.circular(16),
+          onTap: () => abrirPestanaChat(),
+          child: Padding(
+            padding: const EdgeInsets.all(4),
+            child: Stack(clipBehavior: Clip.none, children: [
+              Icon(sl > 0 ? Icons.chat_bubble : Icons.chat_bubble_outline,
+                  size: 20, color: _kAzul),
+              if (sl > 0)
+                Positioned(
+                  right: -6,
+                  top: -5,
+                  child: Container(
+                    constraints: const BoxConstraints(minWidth: 15),
+                    height: 15,
+                    padding: const EdgeInsets.symmetric(horizontal: 3),
+                    alignment: Alignment.center,
+                    decoration: BoxDecoration(
+                        color: _kRojo, borderRadius: BorderRadius.circular(8)),
+                    child: Text('$sl',
+                        style: const TextStyle(
+                            color: Colors.white, fontSize: 10, height: 1.1)),
+                  ),
+                ),
+            ]),
+          ),
+        ),
+      );
+    });
   }
 
   // ---------------- Taller ----------------
@@ -131,10 +178,11 @@ class _NervaPanelState extends State<NervaPanel> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        _encabezado(nt('titulo'), tenue, const [
-          PopupMenuItem(value: 'tecnico', child: Text('Acceso técnico')),
+        _encabezado(nt('titulo'), tenue, [
+          PopupMenuItem(value: 'tecnico', child: Text(nt('t_acceso'))),
         ]),
-        _lineaEstado(nt(e), _colorEstado(e)),
+        _lineaEstado(nt(e), _colorEstado(e),
+            fin: _globo(tooltip: nt('chatTitulo'))),
         SizedBox(
           width: double.infinity,
           child: ElevatedButton(
@@ -186,13 +234,14 @@ class _NervaPanelState extends State<NervaPanel> {
     final e = n.estado.value;
     String texto;
     if (e == 'sincentral') {
-      texto = 'Sin conexión con la central';
+      texto = nt('t_sinCentral');
     } else if (e == 'clavemala') {
-      texto = 'La central rechazó la clave';
+      texto = nt('t_claveMala');
     } else if (e == 'cargando') {
-      texto = 'Conectando…';
+      texto = nt('t_conectando');
     } else {
-      texto = 'Los talleres te ven: ${e == 'fuera' ? 'fuera de línea' : e}';
+      texto =
+          '${nt('t_teVen')}${e == 'fuera' ? nt('t_fuera') : e == 'ocupado' ? nt('t_ocupado').toLowerCase() : nt('t_disponible').toLowerCase()}';
     }
     final mio = n.miEstado.value;
     Widget opcion(String valor, String etiqueta) {
@@ -221,26 +270,47 @@ class _NervaPanelState extends State<NervaPanel> {
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
       children: [
-        _encabezado('Soporte Nerva · técnico', tenue, const [
-          PopupMenuItem(value: 'agenda', child: Text('Agenda de talleres')),
-          PopupMenuItem(value: 'salir', child: Text('Salir del modo técnico')),
+        _encabezado(nt('t_titulo'), tenue, [
+          PopupMenuItem(value: 'agenda', child: Text(nt('t_agenda'))),
+          PopupMenuItem(value: 'web', child: Text(nt('t_chatCelular'))),
+          PopupMenuItem(value: 'salir', child: Text(nt('t_salir'))),
         ]),
         _lineaEstado(texto, _colorEstado(e)),
         Row(children: [
-          opcion('disponible', 'Disponible'),
+          opcion('disponible', nt('t_disponible')),
           const SizedBox(width: 6),
-          opcion('ocupado', 'Ocupado'),
+          opcion('ocupado', nt('t_ocupado')),
         ]),
-        SizedBox(
-          width: double.infinity,
-          child: ElevatedButton(
-            style: pend > 0
-                ? ElevatedButton.styleFrom(backgroundColor: _kAmbar)
-                : null,
-            onPressed: _dialogoPedidos,
-            child: Text(pend > 0 ? 'Pedidos pendientes: $pend' : 'Pedidos'),
+        Row(children: [
+          Expanded(
+            child: ElevatedButton(
+              style: pend > 0
+                  ? ElevatedButton.styleFrom(backgroundColor: _kAmbar)
+                  : null,
+              onPressed: _dialogoPedidos,
+              child: Text(pend > 0 ? '${nt('t_pedidos')}: $pend' : nt('t_pedidos'),
+                  overflow: TextOverflow.ellipsis),
+            ),
           ),
-        ).marginOnly(top: 6),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Obx(() {
+              final sl = c.sinLeer.value;
+              return OutlinedButton.icon(
+                style: OutlinedButton.styleFrom(
+                  padding: const EdgeInsets.symmetric(horizontal: 4),
+                  side: BorderSide(
+                      color: sl > 0 ? _kAzul : Colors.grey.withOpacity(0.4)),
+                ),
+                onPressed: () => abrirPestanaChat(),
+                icon: Icon(sl > 0 ? Icons.chat_bubble : Icons.chat_bubble_outline,
+                    size: 15, color: _kAzul),
+                label: Text(sl > 0 ? 'Chat · $sl' : 'Chat',
+                    style: const TextStyle(fontSize: 12)),
+              );
+            }),
+          ),
+        ]).marginOnly(top: 6),
       ],
     );
   }
@@ -248,11 +318,14 @@ class _NervaPanelState extends State<NervaPanel> {
   void _menu(String opcion) {
     if (opcion == 'tecnico') _dialogoClave();
     if (opcion == 'agenda') _dialogoAgenda();
-    if (opcion == 'salir') n.salirTecnico();
+    if (opcion == 'web') launchUrl(Uri.parse('$kNervaCentral/equipo/'));
+    if (opcion == 'salir') {
+      n.salirTecnico().then((_) => c.reiniciar());
+    }
   }
 
   void _dialogoClave() {
-    final c = TextEditingController();
+    final ctrl = TextEditingController();
     var error = '';
     var probando = false;
     gFFI.dialogManager.show((setState, close, context) {
@@ -261,9 +334,10 @@ class _NervaPanelState extends State<NervaPanel> {
           probando = true;
           error = '';
         });
-        final r = await n.activarTecnico(c.text);
+        final r = await n.activarTecnico(ctrl.text);
         if (r == null) {
           close();
+          c.reiniciar();
         } else {
           setState(() {
             probando = false;
@@ -273,22 +347,22 @@ class _NervaPanelState extends State<NervaPanel> {
       }
 
       return CustomAlertDialog(
-        title: const Text('Acceso técnico'),
+        title: Text(nt('t_acceso')),
         content: ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 420),
           child: TextField(
-            controller: c,
+            controller: ctrl,
             autofocus: true,
             obscureText: true,
             decoration: InputDecoration(
-                labelText: 'Clave de técnico',
+                labelText: nt('t_clave'),
                 errorText: error.isEmpty ? null : error),
             onSubmitted: (_) => probar(),
           ),
         ),
         actions: [
-          dialogButton('Cancelar', onPressed: close, isOutline: true),
-          dialogButton('Entrar', onPressed: probando ? null : probar),
+          dialogButton(nt('cancelar'), onPressed: close, isOutline: true),
+          dialogButton(nt('t_entrar'), onPressed: probando ? null : probar),
         ],
         onCancel: close,
       );
@@ -300,15 +374,15 @@ class _NervaPanelState extends State<NervaPanel> {
     n.cargarAgenda();
     gFFI.dialogManager.show((setState, close, context) {
       return CustomAlertDialog(
-        title: const Text('Pedidos de asistencia'),
+        title: Text(nt('t_pedidosTitulo')),
         contentBoxConstraints:
             const BoxConstraints(minWidth: 560, maxWidth: 560, maxHeight: 460),
         content: Obx(() {
           final lista = n.pedidos.toList();
           if (lista.isEmpty) {
-            return const Padding(
-              padding: EdgeInsets.symmetric(vertical: 24),
-              child: Text('No hay pedidos en los últimos 7 días.'),
+            return Padding(
+              padding: const EdgeInsets.symmetric(vertical: 24),
+              child: Text(nt('t_sinPedidos')),
             );
           }
           return SingleChildScrollView(
@@ -318,8 +392,9 @@ class _NervaPanelState extends State<NervaPanel> {
           );
         }),
         actions: [
-          dialogButton('Agenda', onPressed: _dialogoAgenda, isOutline: true),
-          dialogButton('Cerrar', onPressed: close),
+          dialogButton(nt('t_agendaBoton'),
+              onPressed: _dialogoAgenda, isOutline: true),
+          dialogButton(nt('t_cerrar'), onPressed: close),
         ],
         onCancel: close,
       );
@@ -348,10 +423,13 @@ class _NervaPanelState extends State<NervaPanel> {
           Row(children: [
             Expanded(
               child: Text(
-                  sinAgendar ? 'Sin agendar · ID ${_idBonito(id)}' : taller,
+                  sinAgendar
+                      ? '${nt('t_sinAgendar')} · ID ${_idBonito(id)}'
+                      : taller,
                   style: const TextStyle(fontWeight: FontWeight.w600)),
             ),
-            Text('${_kEstadoPedido[est] ?? est} · ${_haceCuanto(p['creado'])}',
+            Text(
+                '${_kEstadoPedido[est] != null ? nt(_kEstadoPedido[est]!) : est} · ${_haceCuanto(p['creado'])}',
                 style: TextStyle(
                     fontSize: 12, color: est == 'enviado' ? _kAmbar : _kGris)),
           ]),
@@ -365,11 +443,17 @@ class _NervaPanelState extends State<NervaPanel> {
               if (sinAgendar)
                 TextButton(
                     onPressed: () => _dialogoTaller(id: id),
-                    child: const Text('Agendar')),
+                    child: Text(nt('t_agendar'))),
+              TextButton(
+                  onPressed: () {
+                    cerrar();
+                    abrirPestanaChat(sala: 't:$id');
+                  },
+                  child: const Text('Chat')),
               if (abierto)
                 TextButton(
                     onPressed: () => n.marcar(num_, 'atendido'),
-                    child: const Text('Marcar atendido')),
+                    child: Text(nt('t_marcarAtendido'))),
               if (abierto)
                 ElevatedButton(
                   onPressed: () {
@@ -377,7 +461,7 @@ class _NervaPanelState extends State<NervaPanel> {
                     n.marcar(num_, 'conectando');
                     connect(context, id);
                   },
-                  child: const Text('Conectar'),
+                  child: Text(nt('t_conectar')),
                 ).marginOnly(left: 6),
             ],
           ).marginOnly(top: 4),
@@ -390,7 +474,7 @@ class _NervaPanelState extends State<NervaPanel> {
     n.cargarAgenda();
     gFFI.dialogManager.show((setState, close, context) {
       return CustomAlertDialog(
-        title: const Text('Agenda de talleres'),
+        title: Text(nt('t_agenda')),
         contentBoxConstraints:
             const BoxConstraints(minWidth: 560, maxWidth: 560, maxHeight: 460),
         content: Obx(() {
@@ -412,8 +496,7 @@ class _NervaPanelState extends State<NervaPanel> {
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
                 if (filas.isEmpty)
-                  const Text('Todavía no hay talleres agendados.')
-                      .marginOnly(bottom: 8),
+                  Text(nt('t_sinTalleres')).marginOnly(bottom: 8),
                 ...filas.map((f) {
                   final v = f.value;
                   final detalle = [
@@ -427,28 +510,36 @@ class _NervaPanelState extends State<NervaPanel> {
                     contentPadding: EdgeInsets.zero,
                     title: Text(v['nombre']?.toString() ?? ''),
                     subtitle: Text(detalle),
-                    trailing: TextButton(
-                        onPressed: () => _dialogoTaller(
-                            id: f.key,
-                            nombre: v['nombre']?.toString() ?? '',
-                            pais: v['pais']?.toString() ?? '',
-                            idioma: v['idioma']?.toString()),
-                        child: const Text('Editar')),
+                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                      TextButton(
+                          onPressed: () {
+                            close();
+                            abrirPestanaChat(sala: 't:${f.key}');
+                          },
+                          child: const Text('Chat')),
+                      TextButton(
+                          onPressed: () => _dialogoTaller(
+                              id: f.key,
+                              nombre: v['nombre']?.toString() ?? '',
+                              pais: v['pais']?.toString() ?? '',
+                              idioma: v['idioma']?.toString()),
+                          child: Text(nt('t_editar'))),
+                    ]),
                   );
                 }),
                 if (nuevos.isNotEmpty) ...[
                   const Divider(),
-                  const Text('Equipos con Nerva Desk sin agendar',
-                          style: TextStyle(fontWeight: FontWeight.w600))
+                  Text(nt('t_equiposSinAgendar'),
+                          style: const TextStyle(fontWeight: FontWeight.w600))
                       .marginOnly(top: 4, bottom: 4),
                   ...nuevos.map((v) => ListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
                         title: Text('ID ${_idBonito(v.key)}'),
-                        subtitle: Text('Visto ${_haceCuanto(v.value)}'),
+                        subtitle: Text('${nt('t_visto')} ${_haceCuanto(v.value)}'),
                         trailing: TextButton(
                             onPressed: () => _dialogoTaller(id: v.key),
-                            child: const Text('Agendar')),
+                            child: Text(nt('t_agendar'))),
                       )),
                 ],
               ],
@@ -456,9 +547,9 @@ class _NervaPanelState extends State<NervaPanel> {
           );
         }),
         actions: [
-          dialogButton('Agregar',
+          dialogButton(nt('t_agregar'),
               onPressed: () => _dialogoTaller(), isOutline: true),
-          dialogButton('Cerrar', onPressed: close),
+          dialogButton(nt('t_cerrar'), onPressed: close),
         ],
         onCancel: close,
       );
@@ -477,12 +568,11 @@ class _NervaPanelState extends State<NervaPanel> {
       Future<void> guardar() async {
         final i = cId.text.replaceAll(' ', '');
         if (!RegExp(r'^\d{6,12}$').hasMatch(i)) {
-          setState(() =>
-              error = 'El ID tiene que ser el número que muestra Nerva Desk');
+          setState(() => error = nt('t_idMal'));
           return;
         }
         if (cNombre.text.trim().isEmpty) {
-          setState(() => error = 'Falta el nombre del taller');
+          setState(() => error = nt('t_faltaNombre'));
           return;
         }
         final ok =
@@ -490,7 +580,7 @@ class _NervaPanelState extends State<NervaPanel> {
         if (ok) {
           close();
         } else {
-          setState(() => error = 'La central no lo guardó. Probá de nuevo.');
+          setState(() => error = nt('t_noGuardo'));
         }
       }
 
@@ -499,7 +589,7 @@ class _NervaPanelState extends State<NervaPanel> {
       }
 
       return CustomAlertDialog(
-        title: Text(existente ? 'Editar taller' : 'Agendar taller'),
+        title: Text(existente ? nt('t_editarTaller') : nt('t_agendarTaller')),
         content: ConstrainedBox(
           constraints: const BoxConstraints(minWidth: 420),
           child: Column(
@@ -508,27 +598,25 @@ class _NervaPanelState extends State<NervaPanel> {
               TextField(
                 controller: cId,
                 readOnly: id.isNotEmpty,
-                decoration:
-                    const InputDecoration(labelText: 'ID de Nerva Desk'),
+                decoration: InputDecoration(labelText: nt('t_idNerva')),
               ),
               TextField(
                 controller: cNombre,
                 autofocus: true,
                 maxLength: 80,
-                decoration: const InputDecoration(labelText: 'Taller'),
+                decoration: InputDecoration(labelText: nt('t_taller')),
               ),
               TextField(
                 controller: cPais,
                 maxLength: 40,
-                decoration: const InputDecoration(labelText: 'País'),
+                decoration: InputDecoration(labelText: nt('t_pais')),
               ),
               DropdownButtonFormField<String?>(
                 value: idi,
-                decoration:
-                    const InputDecoration(labelText: 'Idioma del taller'),
+                decoration: InputDecoration(labelText: nt('t_idiomaTaller')),
                 items: [
-                  const DropdownMenuItem<String?>(
-                      value: null, child: Text('Según su Windows')),
+                  DropdownMenuItem<String?>(
+                      value: null, child: Text(nt('t_segunWindows'))),
                   ...kNervaIdiomas.map((l) => DropdownMenuItem<String?>(
                       value: l, child: Text(kNervaNombreIdioma[l] ?? l))),
                 ],
@@ -542,9 +630,9 @@ class _NervaPanelState extends State<NervaPanel> {
         ),
         actions: [
           if (existente)
-            dialogButton('Borrar', onPressed: borrar, isOutline: true),
-          dialogButton('Cancelar', onPressed: close, isOutline: true),
-          dialogButton('Guardar', onPressed: guardar),
+            dialogButton(nt('t_borrar'), onPressed: borrar, isOutline: true),
+          dialogButton(nt('cancelar'), onPressed: close, isOutline: true),
+          dialogButton(nt('t_guardar'), onPressed: guardar),
         ],
         onCancel: close,
       );

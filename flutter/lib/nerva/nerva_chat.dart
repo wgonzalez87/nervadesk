@@ -1,0 +1,1167 @@
+// NERVA DESK: chat sin estar conectado, en una pestaña "Chat" de la ventana principal.
+// - Taller: el globito de la tarjeta "Soporte Nerva" abre su conversación con el soporte. Si el técnico le escribe,
+//   la pestaña se abre sola y la ventana pasa al frente.
+// - Técnico: conversaciones con los talleres (con "Conectar" siempre a mano) y chat del equipo (canales y privados).
+// Todo pasa por la central (desk.devwdg.com): traduce cada mensaje al idioma de quien lo lee y guarda los archivos
+// (que se copian a Google Drive). Los archivos van directo con HttpClient (el cliente de RustDesk solo maneja texto).
+import 'dart:async';
+import 'dart:convert';
+import 'dart:io';
+
+import 'package:desktop_drop/desktop_drop.dart';
+import 'package:file_picker/file_picker.dart';
+import 'package:flutter/material.dart';
+import 'package:flutter/services.dart';
+import 'package:get/get.dart';
+import 'package:path_provider/path_provider.dart';
+import 'package:url_launcher/url_launcher.dart';
+import 'package:window_manager/window_manager.dart';
+
+import '../common.dart';
+import '../desktop/widgets/tabbar_widget.dart';
+import '../models/platform_model.dart';
+import 'nerva_desk.dart';
+
+const String kNervaTabChat = 'nerva-chat';
+const String kNervaOptChatToken = 'nerva-chat-token';
+const int kNervaMaxArchivo = 95000000; // Cloudflare corta en 100 MB
+const Color _kAzul = Color(0xFF008ACE);
+const Color _kVerde = Color(0xFF3FB950);
+const Color _kAmbar = Color(0xFFD29922);
+const Color _kGris = Color(0xFF8B949E);
+
+// Se abren directo al tocarlos; el resto se guarda en Descargas\NervaDesk y se muestra en la carpeta (nada ejecutable).
+const Set<String> _kAbribles = {
+  'jpg', 'jpeg', 'png', 'gif', 'webp', 'bmp', 'pdf', 'mp4', 'mov', 'webm', 'mp3', 'm4a', 'ogg', 'txt', 'log', 'csv'
+};
+
+String _dos(int x) => x.toString().padLeft(2, '0');
+String _hora(dynamic ms) {
+  if (ms is! num) return '';
+  final d = DateTime.fromMillisecondsSinceEpoch(ms.toInt());
+  final hoy = DateTime.now();
+  if (d.year == hoy.year && d.month == hoy.month && d.day == hoy.day) {
+    return '${_dos(d.hour)}:${_dos(d.minute)}';
+  }
+  return '${_dos(d.day)}/${_dos(d.month)}';
+}
+
+String _tam(dynamic n) {
+  final b = (n is num) ? n.toDouble() : 0.0;
+  if (b >= 1e6) return '${(b / 1e6).toStringAsFixed(1)} MB';
+  return '${(b / 1e3).ceil()} KB';
+}
+
+String _idBonito(String id) =>
+    id.replaceAllMapped(RegExp(r'(\d{3})(?=\d)'), (m) => '${m[1]} ');
+
+/// Abre (o muestra) la pestaña Chat. enfocar=false: la agrega sin dejar de mostrar la pestaña actual.
+void abrirPestanaChat({bool enfocar = true, String? sala}) {
+  try {
+    final tc = Get.find<DesktopTabController>();
+    final antes = tc.state.value.selected;
+    final yaEsta = tc.state.value.tabs.any((t) => t.key == kNervaTabChat);
+    if (!yaEsta || enfocar) {
+      tc.add(TabInfo(
+          key: kNervaTabChat,
+          label: 'Chat',
+          selectedIcon: Icons.forum,
+          unselectedIcon: Icons.forum_outlined,
+          page: const NervaChatPage(key: ValueKey(kNervaTabChat))));
+      if (!enfocar) tc.jumpTo(antes);
+    }
+    if (sala != null) NervaChat.i.abrir(sala);
+  } catch (e) {
+    debugPrint('Nerva chat: $e');
+  }
+}
+
+class NervaChat {
+  NervaChat._();
+  static final NervaChat i = NervaChat._();
+  NervaDesk get n => NervaDesk.i;
+
+  final Map<String, RxList<Map<String, dynamic>>> _msgs = {};
+  final Map<String, int> _v = {};
+  final salaAbierta = ''.obs; // técnico: conversación elegida
+  final miSala = ''.obs; // taller: t:<su ID>
+  final sinLeer = 0.obs;
+  final salas = <Map<String, dynamic>>[].obs;
+  final tecnicos = <Map<String, dynamic>>[].obs;
+  final yo = <String, dynamic>{}.obs;
+  final habilitado = true.obs; // taller: false si su ID ya está registrado en otro equipo
+  final leidoOtros = <String, int>{}.obs;
+  final conChat = <String, bool>{}.obs; // técnico: ese taller ya tiene la versión con chat
+  final subidas = <String, double>{}.obs;
+
+  Timer? _timer;
+  bool _ocupado = false;
+  int _tic = 0;
+  int _ultimaAlta = 0;
+  int _antes = -1;
+  bool _primera = true;
+  final Map<String, int> _ultN = {};
+
+  RxList<Map<String, dynamic>> mensajes(String sala) =>
+      _msgs.putIfAbsent(sala, () => <Map<String, dynamic>>[].obs);
+
+  String get _token {
+    try {
+      return bind.mainGetLocalOption(key: kNervaOptChatToken);
+    } catch (_) {
+      return '';
+    }
+  }
+
+  bool get esTecnico => n.esTecnico.value;
+  // Taller: el idioma en que la central le traduce (el de la agenda, si el técnico lo fijó, o el de la PC).
+  String? idiomaTaller;
+  String get miIdioma => esTecnico
+      ? (yo['idioma']?.toString() ?? nervaIdioma())
+      : (idiomaTaller ?? nervaIdioma());
+
+  bool get pestanaVisible {
+    try {
+      final s = Get.find<DesktopTabController>().state.value;
+      return s.tabs.isNotEmpty && s.selectedTabInfo.key == kNervaTabChat;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<bool> _alFrente() async {
+    try {
+      return await windowManager.isFocused() && pestanaVisible;
+    } catch (_) {
+      return pestanaVisible;
+    }
+  }
+
+  void iniciar() {
+    if (_timer != null) return;
+    _timer = Timer.periodic(const Duration(seconds: 3), (_) => _ciclo());
+    _ciclo();
+    if (esTecnico) _pestanaTecnico();
+  }
+
+  /// Al entrar o salir del modo técnico.
+  void reiniciar() {
+    _msgs.clear();
+    _v.clear();
+    _ultN.clear();
+    salas.clear();
+    yo.clear();
+    sinLeer.value = 0;
+    salaAbierta.value = '';
+    _antes = -1;
+    _primera = true;
+    if (esTecnico) _pestanaTecnico();
+    _ciclo();
+  }
+
+  void _pestanaTecnico() {
+    WidgetsBinding.instance.addPostFrameCallback(
+        (_) => Timer(const Duration(milliseconds: 400), () {
+              if (esTecnico) abrirPestanaChat(enfocar: false);
+            }));
+  }
+
+  Future<void> _ciclo() async {
+    if (_ocupado) return;
+    _ocupado = true;
+    try {
+      _tic++;
+      if (esTecnico) {
+        if (_tic % 3 == 1) await _cargarSalas();
+        final s = salaAbierta.value;
+        if (s.isNotEmpty && pestanaVisible) await cargarSala(s);
+      } else if (await _alFrente() ? _tic % 2 == 0 : _tic % 4 == 1) {
+        // cada 6 s con el chat a la vista, cada 12 s si no (la central limita 1500 consultas por hora e IP)
+        await _cicloTaller();
+      }
+    } catch (_) {
+    } finally {
+      _ocupado = false;
+    }
+  }
+
+  void _fusionar(String sala, dynamic lista) {
+    if (lista is! List || lista.isEmpty) return;
+    final ms = mensajes(sala);
+    final porN = {for (final m in ms) (m['n'] as num).toInt(): m};
+    for (final x in lista.whereType<Map>()) {
+      final m = Map<String, dynamic>.from(x);
+      porN[(m['n'] as num).toInt()] = m;
+    }
+    final orden = porN.keys.toList()..sort();
+    ms.assignAll(orden.map((k) => porN[k]!));
+  }
+
+  // ---------------- Taller ----------------
+
+  Future<void> _cicloTaller() async {
+    final id = await n.miId();
+    if (id.isEmpty) return;
+    final sala = 't:$id';
+    miSala.value = sala;
+    if (_token.isEmpty) {
+      final ahora = DateTime.now().millisecondsSinceEpoch;
+      if (ahora - _ultimaAlta < 10 * 60000) return;
+      _ultimaAlta = ahora;
+      final r = await n.central('POST', '/api/chat/alta?id=$id',
+          cuerpo: {'idioma': nervaIdioma()});
+      if (r.statusCode == 409) {
+        habilitado.value = false;
+        return;
+      }
+      if (r.statusCode != 200) return;
+      final token = n.json(r)['token']?.toString() ?? '';
+      if (token.isEmpty) return;
+      await bind.mainSetLocalOption(key: kNervaOptChatToken, value: token);
+      habilitado.value = true;
+    }
+    final r = await n.central(
+        'GET', '/api/chat?id=$id&v=${_v[sala] ?? 0}&idioma=${nervaIdioma()}',
+        taller: _token);
+    if (r.statusCode == 401) {
+      // el técnico restableció el chat de este equipo: se vuelve a dar de alta
+      await bind.mainSetLocalOption(key: kNervaOptChatToken, value: '');
+      _ultimaAlta = 0;
+      return;
+    }
+    if (r.statusCode != 200) return;
+    final j = n.json(r);
+    final l = j['idioma']?.toString() ?? '';
+    if (kNervaIdiomas.contains(l)) idiomaTaller = l;
+    _fusionar(sala, j['mensajes']);
+    _v[sala] = (j['v'] as num?)?.toInt() ?? 0;
+    final leido = (j['leido'] as num?)?.toInt() ?? 0;
+    final ms = mensajes(sala);
+    var nuevos = ms
+        .where((m) => m['de'] != 'taller' && (m['n'] as num).toInt() > leido)
+        .length;
+    if (nuevos > 0 && await _alFrente()) {
+      await marcarLeido(sala);
+      nuevos = 0;
+    }
+    if (nuevos > 0 && nuevos > _antes) {
+      // le escribió el técnico: la conversación se abre sola
+      abrirPestanaChat(enfocar: true);
+      if (_antes >= 0) {
+        showToast(nt('nuevoMensaje'), timeout: const Duration(seconds: 6));
+        try {
+          if (await windowManager.isMinimized()) await windowManager.restore();
+          await windowManager.show();
+          await windowManager.focus();
+        } catch (_) {}
+      }
+    }
+    _antes = nuevos;
+    sinLeer.value = nuevos;
+  }
+
+  // ---------------- Técnico ----------------
+
+  Future<void> _cargarSalas() async {
+    final r = await n.central('GET', '/api/tecnico/chat/salas', tecnico: true);
+    if (r.statusCode != 200) return;
+    final j = n.json(r);
+    yo.assignAll(Map<String, dynamic>.from((j['yo'] as Map?) ?? {}));
+    tecnicos.assignAll(((j['tecnicos'] as List?) ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e)));
+    final ls = ((j['salas'] as List?) ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    var total = 0;
+    final abierta = salaAbierta.value;
+    final visible = await _alFrente();
+    for (final s in ls) {
+      final sala = s['sala'].toString();
+      final sl = (s['sinLeer'] as num?)?.toInt() ?? 0;
+      final nUlt = (s['n'] as num?)?.toInt() ?? 0;
+      if (s['chat'] != null) conChat[sala] = s['chat'] == true;
+      final viendo = visible && sala == abierta;
+      if (!viendo) total += sl;
+      if (!_primera &&
+          sl > 0 &&
+          nUlt > (_ultN[sala] ?? 0) &&
+          s['ultDe'] != yo['usuario'] &&
+          !viendo) {
+        showToast('${nt('t_mensajeDe')}${s['titulo']}: ${s['ultTexto']}',
+            timeout: const Duration(seconds: 6));
+      }
+      _ultN[sala] = nUlt;
+      if (sala == abierta && ((s['v'] as num?)?.toInt() ?? 0) > (_v[sala] ?? 0)) {
+        unawaited(cargarSala(sala));
+      }
+    }
+    _primera = false;
+    salas.assignAll(ls);
+    sinLeer.value = total;
+  }
+
+  Future<void> cargarSala(String sala) async {
+    if (!esTecnico) return _cicloTaller();
+    final r = await n.central(
+        'GET',
+        '/api/tecnico/chat?sala=${Uri.encodeQueryComponent(sala)}&v=${_v[sala] ?? 0}',
+        tecnico: true);
+    if (r.statusCode != 200) return;
+    final j = n.json(r);
+    _fusionar(sala, j['mensajes']);
+    _v[sala] = (j['v'] as num?)?.toInt() ?? 0;
+    leidoOtros[sala] = (j['leidoOtros'] as num?)?.toInt() ?? 0;
+    if (j['chat'] != null) conChat[sala] = j['chat'] == true;
+    final ms = mensajes(sala);
+    final leido = (j['leido'] as num?)?.toInt() ?? 0;
+    if (ms.isNotEmpty &&
+        (ms.last['n'] as num).toInt() > leido &&
+        salaAbierta.value == sala &&
+        await _alFrente()) {
+      await marcarLeido(sala);
+      final i = salas.indexWhere((s) => s['sala'] == sala);
+      if (i >= 0) {
+        final s = Map<String, dynamic>.from(salas[i]);
+        sinLeer.value =
+            (sinLeer.value - ((s['sinLeer'] as num?)?.toInt() ?? 0)).clamp(0, 9999);
+        s['sinLeer'] = 0;
+        salas[i] = s;
+      }
+    }
+  }
+
+  void abrir(String sala) {
+    salaAbierta.value = sala;
+    unawaited(cargarSala(sala));
+  }
+
+  Future<void> marcarLeido(String sala) async {
+    final ms = mensajes(sala);
+    if (ms.isEmpty) return;
+    final ult = (ms.last['n'] as num).toInt();
+    try {
+      if (esTecnico) {
+        await n.central('POST', '/api/tecnico/chat/leido',
+            cuerpo: {'sala': sala, 'n': ult}, tecnico: true);
+      } else {
+        await n.central('POST', '/api/chat/leido?id=${sala.substring(2)}',
+            cuerpo: {'n': ult}, taller: _token);
+      }
+    } catch (_) {}
+  }
+
+  Future<bool> enviar(String sala, String texto) async {
+    try {
+      final r = esTecnico
+          ? await n.central('POST', '/api/tecnico/chat/enviar',
+              cuerpo: {'sala': sala, 'texto': texto}, tecnico: true)
+          : await n.central('POST', '/api/chat/enviar?id=${sala.substring(2)}',
+              cuerpo: {'texto': texto, 'idioma': nervaIdioma()},
+              taller: _token);
+      if (r.statusCode != 200) return false;
+      _fusionar(sala, [n.json(r)['mensaje']]);
+      if (esTecnico) unawaited(_cargarSalas());
+      return true;
+    } catch (_) {
+      return false;
+    }
+  }
+
+  Future<String?> privado(String usuario) async {
+    final r = await n.central('POST', '/api/tecnico/chat/directo',
+        cuerpo: {'usuario': usuario}, tecnico: true);
+    if (r.statusCode != 200) return null;
+    await _cargarSalas();
+    return n.json(r)['sala']?.toString();
+  }
+
+  Future<String?> canal(String nombre) async {
+    final r = await n.central('POST', '/api/tecnico/chat/canal',
+        cuerpo: {'nombre': nombre}, tecnico: true);
+    if (r.statusCode != 200) return null;
+    await _cargarSalas();
+    return n.json(r)['sala']?.toString();
+  }
+
+  Future<bool> restablecer(String id) async {
+    final r = await n.central('POST', '/api/tecnico/chat/restablecer',
+        cuerpo: {'id': id}, tecnico: true);
+    return r.statusCode == 200;
+  }
+
+  // ---------------- Archivos ----------------
+
+  Map<String, String> cabeceras() => esTecnico
+      ? {'X-ND-Tecnico': n.claveTecnico, 'User-Agent': 'NervaDesk'}
+      : {
+          'X-ND-Clave': kNervaClaveApp,
+          'X-ND-Taller': _token,
+          'User-Agent': 'NervaDesk'
+        };
+
+  String urlArchivo(String sala, String fid) => esTecnico
+      ? '$kNervaCentral/api/tecnico/chat/archivo/$fid'
+      : '$kNervaCentral/api/chat/archivo/$fid?id=${sala.substring(2)}';
+
+  Future<void> subirArchivos(String sala, List<String> rutas) async {
+    for (final p in rutas) {
+      await _subir(sala, File(p));
+    }
+  }
+
+  Future<void> _subir(String sala, File f) async {
+    final nombre = f.path.split(RegExp(r'[\\/]')).last;
+    int largo;
+    try {
+      largo = await f.length();
+    } catch (_) {
+      return;
+    }
+    if (largo > kNervaMaxArchivo) {
+      showToast('$nombre ${nt('muyGrande')}');
+      return;
+    }
+    final clave = '$nombre\u0000${DateTime.now().microsecondsSinceEpoch}';
+    subidas[clave] = 0;
+    final c = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    try {
+      final q = Uri.encodeQueryComponent(nombre);
+      final uri = Uri.parse(esTecnico
+          ? '$kNervaCentral/api/tecnico/chat/archivo?sala=${Uri.encodeQueryComponent(sala)}&nombre=$q'
+          : '$kNervaCentral/api/chat/archivo?id=${sala.substring(2)}&nombre=$q&idioma=${nervaIdioma()}');
+      final req = await c.postUrl(uri);
+      cabeceras().forEach(req.headers.set);
+      req.headers.contentType = ContentType.binary;
+      req.contentLength = largo;
+      var enviado = 0;
+      await req.addStream(f.openRead().map((b) {
+        enviado += b.length;
+        subidas[clave] = largo == 0 ? 1 : enviado / largo;
+        return b;
+      }));
+      final res = await req.close();
+      final cuerpo = await res.transform(utf8.decoder).join();
+      if (res.statusCode == 200) {
+        _fusionar(sala, [(jsonDecode(cuerpo) as Map)['mensaje']]);
+        if (esTecnico) unawaited(_cargarSalas());
+      } else {
+        showToast('$nombre: ${nt('noEnviado')}');
+      }
+    } catch (_) {
+      showToast('$nombre: ${nt('noEnviado')}');
+    } finally {
+      subidas.remove(clave);
+      c.close(force: true);
+    }
+  }
+
+  /// Baja el archivo a Descargas\NervaDesk. Fotos, PDF, videos y texto se abren; el resto se muestra en la carpeta.
+  Future<void> abrirArchivo(String sala, Map a) async {
+    final c = HttpClient()..connectionTimeout = const Duration(seconds: 20);
+    try {
+      final req = await c.getUrl(Uri.parse(urlArchivo(sala, a['id'].toString())));
+      cabeceras().forEach(req.headers.set);
+      final res = await req.close();
+      if (res.statusCode != 200) {
+        await res.drain<void>();
+        showToast(nt('noDescargado'));
+        return;
+      }
+      final base = await getDownloadsDirectory() ?? await getTemporaryDirectory();
+      final dir = Directory('${base.path}${Platform.pathSeparator}NervaDesk');
+      await dir.create(recursive: true);
+      final nombre = (a['nombre'] ?? 'archivo')
+          .toString()
+          .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_');
+      final punto = nombre.lastIndexOf('.');
+      final raiz = punto > 0 ? nombre.substring(0, punto) : nombre;
+      final ext = punto > 0 ? nombre.substring(punto) : '';
+      var f = File('${dir.path}${Platform.pathSeparator}$nombre');
+      for (var i = 2; await f.exists(); i++) {
+        f = File('${dir.path}${Platform.pathSeparator}$raiz ($i)$ext');
+      }
+      await res.pipe(f.openWrite());
+      final e = ext.replaceFirst('.', '').toLowerCase();
+      if (_kAbribles.contains(e)) {
+        await launchUrl(Uri.file(f.path));
+      } else if (Platform.isWindows) {
+        await Process.run('explorer.exe', ['/select,', f.path]);
+        showToast(nt('guardadoDescargas'));
+      }
+    } catch (_) {
+      showToast(nt('noDescargado'));
+    } finally {
+      c.close(force: true);
+    }
+  }
+}
+
+// ======================= Interfaz =======================
+
+class NervaChatPage extends StatelessWidget {
+  const NervaChatPage({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final c = NervaChat.i;
+    return Obx(() {
+      if (NervaDesk.i.esTecnico.value) {
+        final sala = c.salaAbierta.value;
+        return Row(children: [
+          const SizedBox(width: 300, child: _Lateral()),
+          VerticalDivider(width: 1, thickness: 1, color: Colors.grey.withOpacity(0.25)),
+          Expanded(
+            child: sala.isEmpty
+                ? Center(
+                    child: Text(nt('t_elegir'),
+                        style: const TextStyle(color: _kGris)))
+                : _Conversacion(key: ValueKey(sala), sala: sala),
+          ),
+        ]);
+      }
+      if (!c.habilitado.value) {
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Text(nt('chatNoHabilitado'), textAlign: TextAlign.center),
+          ),
+        );
+      }
+      final sala = c.miSala.value;
+      if (sala.isEmpty) {
+        return const Center(child: CircularProgressIndicator());
+      }
+      return _Conversacion(key: ValueKey(sala), sala: sala);
+    });
+  }
+}
+
+Widget _punto(Color color) => Container(
+    width: 8,
+    height: 8,
+    decoration: BoxDecoration(color: color, shape: BoxShape.circle));
+
+Widget _globoN(int n) => Container(
+      constraints: const BoxConstraints(minWidth: 18),
+      height: 18,
+      padding: const EdgeInsets.symmetric(horizontal: 5),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+          color: _kAzul, borderRadius: BorderRadius.circular(9)),
+      child: Text('$n',
+          style: const TextStyle(color: Colors.white, fontSize: 11)),
+    );
+
+class _Lateral extends StatelessWidget {
+  const _Lateral({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final c = NervaChat.i;
+    return Column(children: [
+      SizedBox(
+        height: 48,
+        child: Row(children: [
+          const SizedBox(width: 14),
+          const Text('Chat',
+              style: TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+          const Spacer(),
+          PopupMenuButton<String>(
+            tooltip: nt('t_nueva'),
+            icon: const Icon(Icons.add_comment_outlined, size: 20),
+            itemBuilder: (_) => [
+              ...c.tecnicos
+                  .where((t) => t['usuario'] != c.yo['usuario'])
+                  .map((t) => PopupMenuItem(
+                      value: 'd:${t['usuario']}',
+                      child: Text('${nt('t_privado')}${t['nombre']}'))),
+              PopupMenuItem(value: 'canal', child: Text(nt('t_canalNuevo'))),
+              PopupMenuItem(value: 'taller', child: Text(nt('t_chatTaller'))),
+            ],
+            onSelected: (v) => _nueva(context, v),
+          ),
+          const SizedBox(width: 4),
+        ]),
+      ),
+      Divider(height: 1, color: Colors.grey.withOpacity(0.25)),
+      Expanded(
+        child: Obx(() {
+          final abierta = c.salaAbierta.value;
+          final equipo = c.salas.where((s) => s['tipo'] != 'taller').toList();
+          final talleres = c.salas.where((s) => s['tipo'] == 'taller').toList();
+          return ListView(children: [
+            _seccion(nt('t_equipo')),
+            ...equipo.map((s) => _item(s, abierta)),
+            _seccion(nt('t_talleres')),
+            if (talleres.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
+                child: Text(nt('t_sinConvTalleres'),
+                    style: const TextStyle(fontSize: 12, color: _kGris)),
+              ),
+            ...talleres.map((s) => _item(s, abierta)),
+          ]);
+        }),
+      ),
+    ]);
+  }
+
+  Widget _seccion(String t) => Padding(
+        padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
+        child: Text(t.toUpperCase(),
+            style: const TextStyle(
+                fontSize: 11, letterSpacing: 0.6, color: _kGris)),
+      );
+
+  Widget _item(Map<String, dynamic> s, String abierta) {
+    final c = NervaChat.i;
+    final sala = s['sala'].toString();
+    final sl = (s['sinLeer'] as num?)?.toInt() ?? 0;
+    Widget lead;
+    if (s['tipo'] == 'taller') {
+      lead = _punto(s['enLinea'] == true ? _kVerde : Colors.grey.withOpacity(0.5));
+    } else if (s['tipo'] == 'directo') {
+      final t = c.tecnicos.firstWhereOrNull((t) => t['nombre'] == s['titulo']);
+      final e = t?['estado'];
+      lead = _punto(e == 'disponible'
+          ? _kVerde
+          : e == 'ocupado'
+              ? _kAmbar
+              : Colors.grey.withOpacity(0.5));
+    } else {
+      lead = const SizedBox(width: 8);
+    }
+    return InkWell(
+      onTap: () => c.abrir(sala),
+      child: Container(
+        color: sala == abierta ? _kAzul.withOpacity(0.14) : null,
+        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        child: Row(children: [
+          lead,
+          const SizedBox(width: 10),
+          Expanded(
+            child: Column(
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(s['titulo']?.toString() ?? sala,
+                    overflow: TextOverflow.ellipsis,
+                    style: TextStyle(
+                        fontWeight: sl > 0 ? FontWeight.w600 : FontWeight.normal)),
+                Text(s['ultTexto']?.toString() ?? '',
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: _kGris)),
+              ],
+            ),
+          ),
+          const SizedBox(width: 6),
+          Column(
+            crossAxisAlignment: CrossAxisAlignment.end,
+            children: [
+              Text(_hora(s['ult']),
+                  style: const TextStyle(fontSize: 11, color: _kGris)),
+              if (sl > 0) _globoN(sl).marginOnly(top: 3),
+            ],
+          ),
+        ]),
+      ),
+    );
+  }
+
+  Future<void> _nueva(BuildContext context, String v) async {
+    final c = NervaChat.i;
+    if (v.startsWith('d:')) {
+      final sala = await c.privado(v.substring(2));
+      if (sala != null) c.abrir(sala);
+      return;
+    }
+    if (v == 'canal') {
+      final ctrl = TextEditingController();
+      gFFI.dialogManager.show((setState, close, context) {
+        Future<void> crear() async {
+          final nombre = ctrl.text.trim();
+          if (nombre.isEmpty) return;
+          close();
+          final sala = await c.canal(nombre);
+          if (sala != null) c.abrir(sala);
+        }
+
+        return CustomAlertDialog(
+          title: Text(nt('t_canalNuevo')),
+          content: ConstrainedBox(
+            constraints: const BoxConstraints(minWidth: 380),
+            child: TextField(
+              controller: ctrl,
+              autofocus: true,
+              maxLength: 40,
+              decoration: InputDecoration(labelText: nt('t_nombreCanal')),
+              onSubmitted: (_) => crear(),
+            ),
+          ),
+          actions: [
+            dialogButton(nt('cancelar'), onPressed: close, isOutline: true),
+            dialogButton(nt('t_abrir'), onPressed: crear),
+          ],
+          onSubmit: crear,
+          onCancel: close,
+        );
+      });
+      return;
+    }
+    // chat con un taller: de la agenda o por ID
+    final n = NervaDesk.i;
+    unawaited(n.cargarAgenda());
+    final ctrl = TextEditingController();
+    gFFI.dialogManager.show((setState, close, context) {
+      void ir(String id) {
+        close();
+        c.abrir('t:${id.replaceAll(' ', '')}');
+      }
+
+      return CustomAlertDialog(
+        title: Text(nt('t_chatTaller')),
+        contentBoxConstraints:
+            const BoxConstraints(minWidth: 460, maxWidth: 460, maxHeight: 440),
+        content: Column(mainAxisSize: MainAxisSize.min, children: [
+          TextField(
+            controller: ctrl,
+            decoration: InputDecoration(labelText: nt('t_idNerva')),
+            onSubmitted: (t) {
+              if (RegExp(r'^\d{6,12}$').hasMatch(t.replaceAll(' ', ''))) ir(t);
+            },
+          ),
+          const SizedBox(height: 8),
+          Flexible(
+            child: Obx(() {
+              final filas = n.agenda.entries.toList()
+                ..sort((a, b) => (a.value['nombre'] ?? '')
+                    .toString()
+                    .toLowerCase()
+                    .compareTo((b.value['nombre'] ?? '').toString().toLowerCase()));
+              return ListView(
+                shrinkWrap: true,
+                children: filas
+                    .map((f) => ListTile(
+                          dense: true,
+                          contentPadding: EdgeInsets.zero,
+                          title: Text(f.value['nombre']?.toString() ?? ''),
+                          subtitle: Text('ID ${_idBonito(f.key)}'),
+                          onTap: () => ir(f.key),
+                        ))
+                    .toList(),
+              );
+            }),
+          ),
+        ]),
+        actions: [
+          dialogButton(nt('cancelar'), onPressed: close, isOutline: true),
+          dialogButton(nt('t_abrir'), onPressed: () {
+            if (RegExp(r'^\d{6,12}$').hasMatch(ctrl.text.replaceAll(' ', ''))) {
+              ir(ctrl.text);
+            }
+          }),
+        ],
+        onCancel: close,
+      );
+    });
+  }
+}
+
+class _Conversacion extends StatefulWidget {
+  final String sala;
+  const _Conversacion({Key? key, required this.sala}) : super(key: key);
+
+  @override
+  State<_Conversacion> createState() => _ConversacionState();
+}
+
+class _ConversacionState extends State<_Conversacion> {
+  final NervaChat c = NervaChat.i;
+  final _texto = TextEditingController();
+  final _foco = FocusNode();
+  final Set<int> _originales = {};
+  bool _arrastrando = false;
+
+  String get sala => widget.sala;
+  bool get esTaller => sala.startsWith('t:');
+  String get idTaller => esTaller ? sala.substring(2) : '';
+
+  @override
+  void initState() {
+    super.initState();
+    WidgetsBinding.instance.addPostFrameCallback((_) {
+      if (mounted) _foco.requestFocus();
+    });
+  }
+
+  @override
+  void dispose() {
+    _texto.dispose();
+    _foco.dispose();
+    super.dispose();
+  }
+
+  Map<String, dynamic>? get _info =>
+      c.salas.firstWhereOrNull((s) => s['sala'] == sala);
+
+  Future<void> _enviar() async {
+    final t = _texto.text.trim();
+    if (t.isEmpty) return;
+    _texto.clear();
+    if (!await c.enviar(sala, t)) {
+      _texto.text = t;
+      showToast(nt('noEnviado'));
+    }
+  }
+
+  Future<void> _adjuntar() async {
+    final r = await FilePicker.platform.pickFiles(allowMultiple: true);
+    if (r == null) return;
+    await c.subirArchivos(sala, r.files.map((f) => f.path).whereType<String>().toList());
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    return DropTarget(
+      onDragEntered: (_) => setState(() => _arrastrando = true),
+      onDragExited: (_) => setState(() => _arrastrando = false),
+      onDragDone: (d) {
+        setState(() => _arrastrando = false);
+        c.subirArchivos(sala, d.files.map((f) => f.path).toList());
+      },
+      child: Container(
+        decoration: _arrastrando
+            ? BoxDecoration(border: Border.all(color: _kAzul, width: 2))
+            : null,
+        child: Column(children: [
+          _cabecera(context),
+          Divider(height: 1, color: Colors.grey.withOpacity(0.25)),
+          Expanded(child: _lista()),
+          Obx(() => Column(
+                children: c.subidas.entries
+                    .map((e) => Padding(
+                          padding: const EdgeInsets.fromLTRB(16, 4, 16, 0),
+                          child: Row(children: [
+                            Expanded(
+                                child: Text(
+                                    '${nt('subiendo')} ${e.key.split('\u0000').first}',
+                                    overflow: TextOverflow.ellipsis,
+                                    style: const TextStyle(fontSize: 12, color: _kGris))),
+                            SizedBox(
+                                width: 120,
+                                child: LinearProgressIndicator(value: e.value)),
+                          ]),
+                        ))
+                    .toList(),
+              )),
+          _redactar(),
+        ]),
+      ),
+    );
+  }
+
+  Widget _cabecera(BuildContext context) {
+    return Obx(() {
+      String titulo;
+      String sub = '';
+      Color? colorSub;
+      final acciones = <Widget>[];
+      if (!c.esTecnico) {
+        titulo = nt('chatTitulo');
+        final e = NervaDesk.i.estado.value;
+        sub = nt(e);
+        colorSub = e == 'disponible'
+            ? _kVerde
+            : e == 'ocupado'
+                ? _kAmbar
+                : _kGris;
+      } else {
+        final s = _info;
+        titulo = s?['titulo']?.toString() ??
+            (esTaller ? 'ID ${_idBonito(idTaller)}' : sala);
+        if (esTaller) {
+          sub = 'ID ${_idBonito(idTaller)} · ${s?['enLinea'] == true ? nt('t_enLinea') : nt('t_fuera')}';
+          acciones.add(ElevatedButton.icon(
+            onPressed: () => connect(context, idTaller),
+            icon: const Icon(Icons.desktop_windows_outlined, size: 16),
+            label: Text(nt('t_conectar')),
+          ));
+          acciones.add(PopupMenuButton<String>(
+            tooltip: '',
+            icon: const Icon(Icons.more_vert, size: 18),
+            itemBuilder: (_) => [
+              PopupMenuItem(value: 'rest', child: Text(nt('t_restablecer'))),
+            ],
+            onSelected: (_) async {
+              if (await c.restablecer(idTaller)) showToast(nt('t_restablecido'));
+            },
+          ));
+        } else if (s?['tipo'] == 'directo') {
+          final t = c.tecnicos.firstWhereOrNull((t) => t['nombre'] == s?['titulo']);
+          final e = t?['estado']?.toString() ?? 'fuera';
+          sub = e == 'disponible'
+              ? nt('t_disponible')
+              : e == 'ocupado'
+                  ? nt('t_ocupado')
+                  : nt('t_desconectado');
+        }
+      }
+      return Container(
+        height: 56,
+        padding: const EdgeInsets.symmetric(horizontal: 16),
+        child: Row(children: [
+          Expanded(
+            child: Column(
+              mainAxisAlignment: MainAxisAlignment.center,
+              crossAxisAlignment: CrossAxisAlignment.start,
+              children: [
+                Text(titulo,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 15, fontWeight: FontWeight.w600)),
+                if (sub.isNotEmpty)
+                  Row(children: [
+                    if (colorSub != null) _punto(colorSub).marginOnly(right: 6),
+                    Flexible(
+                        child: Text(sub,
+                            overflow: TextOverflow.ellipsis,
+                            style: const TextStyle(fontSize: 12, color: _kGris))),
+                  ]),
+              ],
+            ),
+          ),
+          ...acciones,
+        ]),
+      );
+    });
+  }
+
+  Widget _lista() {
+    return Obx(() {
+      final ms = c.mensajes(sala).toList();
+      final otros = c.leidoOtros[sala] ?? 0;
+      if (ms.isEmpty) {
+        String t;
+        if (!c.esTecnico) {
+          t = nt('chatAyuda');
+        } else if (esTaller && c.conChat[sala] == false) {
+          t = nt('t_sinChat');
+        } else {
+          t = nt('t_vacio');
+        }
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Text(t,
+                textAlign: TextAlign.center,
+                style: const TextStyle(color: _kGris)),
+          ),
+        );
+      }
+      return ListView.builder(
+        reverse: true,
+        padding: const EdgeInsets.symmetric(horizontal: 16, vertical: 12),
+        itemCount: ms.length,
+        itemBuilder: (context, i) {
+          final idx = ms.length - 1 - i;
+          final m = ms[idx];
+          final d = DateTime.fromMillisecondsSinceEpoch((m['t'] as num).toInt());
+          DateTime? dPrev;
+          if (idx > 0) {
+            dPrev = DateTime.fromMillisecondsSinceEpoch((ms[idx - 1]['t'] as num).toInt());
+          }
+          final nuevoDia = dPrev == null ||
+              dPrev.year != d.year ||
+              dPrev.month != d.month ||
+              dPrev.day != d.day;
+          return Column(children: [
+            if (nuevoDia) _separador(d),
+            _burbuja(m, otros),
+          ]);
+        },
+      );
+    });
+  }
+
+  Widget _separador(DateTime d) {
+    final hoy = DateTime.now();
+    final ayer = hoy.subtract(const Duration(days: 1));
+    bool igual(DateTime a, DateTime b) =>
+        a.year == b.year && a.month == b.month && a.day == b.day;
+    final t = igual(d, hoy)
+        ? nt('hoy')
+        : igual(d, ayer)
+            ? nt('ayer')
+            : '${_dos(d.day)}/${_dos(d.month)}/${d.year}';
+    return Padding(
+      padding: const EdgeInsets.symmetric(vertical: 10),
+      child: Text(t, style: const TextStyle(fontSize: 12, color: _kGris)),
+    );
+  }
+
+  Widget _burbuja(Map<String, dynamic> m, int leidoOtros) {
+    final tec = c.esTecnico;
+    final de = m['de']?.toString() ?? '';
+    final mio = tec ? de == c.yo['usuario']?.toString() : de == 'taller';
+    final n = (m['n'] as num).toInt();
+    final idioma = c.miIdioma;
+    final texto = m['texto']?.toString() ?? '';
+    final t0 = (m['trad'] is Map) ? (m['trad'] as Map)[idioma] : null;
+    final String trad = t0 is String ? t0 : '';
+    final traducido = !mio &&
+        m['idioma'] != null &&
+        m['idioma'] != idioma &&
+        trad.isNotEmpty;
+    final pendiente = !mio && (m['pend'] is List) && (m['pend'] as List).contains(idioma);
+    String? autor;
+    if (!mio && tec && _info?['tipo'] != 'directo') {
+      autor = de == 'taller' ? (_info?['titulo']?.toString() ?? m['autor']?.toString()) : m['autor']?.toString();
+    } else if (!mio && !tec) {
+      autor = nt('titulo');
+    }
+    final hora = DateTime.fromMillisecondsSinceEpoch((m['t'] as num).toInt());
+    final verOriginal = _originales.contains(n);
+    return Align(
+      alignment: mio ? Alignment.centerRight : Alignment.centerLeft,
+      child: Container(
+        constraints: const BoxConstraints(maxWidth: 520),
+        margin: const EdgeInsets.symmetric(vertical: 3),
+        padding: const EdgeInsets.fromLTRB(11, 7, 11, 6),
+        decoration: BoxDecoration(
+          color: mio ? _kAzul.withOpacity(0.20) : Colors.grey.withOpacity(0.13),
+          borderRadius: BorderRadius.circular(10),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            if (autor != null)
+              Text(autor, style: const TextStyle(fontSize: 12, color: _kAzul))
+                  .marginOnly(bottom: 2),
+            if (m['archivo'] is Map) _adjunto(Map<String, dynamic>.from(m['archivo'])),
+            if (texto.isNotEmpty) SelectableText(traducido ? trad : texto),
+            if (traducido && verOriginal)
+              Text('${nt('traducido')}: $texto',
+                      style: const TextStyle(fontSize: 12, color: _kGris))
+                  .marginOnly(top: 4),
+            Row(mainAxisSize: MainAxisSize.min, children: [
+              if (pendiente)
+                Text(nt('traduciendo'),
+                        style: const TextStyle(
+                            fontSize: 11, color: _kGris, fontStyle: FontStyle.italic))
+                    .marginOnly(right: 8),
+              if (traducido)
+                InkWell(
+                  onTap: () => setState(() =>
+                      verOriginal ? _originales.remove(n) : _originales.add(n)),
+                  child: Text(nt('verOriginal'),
+                      style: const TextStyle(
+                          fontSize: 11,
+                          color: _kGris,
+                          decoration: TextDecoration.underline)),
+                ).marginOnly(right: 8),
+              Text(
+                  '${_dos(hora.hour)}:${_dos(hora.minute)}${mio && tec && n <= leidoOtros ? '  ✓✓' : ''}',
+                  style: const TextStyle(fontSize: 11, color: _kGris)),
+            ]).marginOnly(top: 3),
+          ],
+        ),
+      ),
+    );
+  }
+
+  Widget _adjunto(Map<String, dynamic> a) {
+    final tipo = a['tipo']?.toString() ?? '';
+    final nombre = a['nombre']?.toString() ?? '';
+    void abrir() => c.abrirArchivo(sala, a);
+    Widget ficha(IconData icono) => InkWell(
+          onTap: abrir,
+          child: Container(
+            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
+            margin: const EdgeInsets.only(bottom: 4),
+            decoration: BoxDecoration(
+              border: Border.all(color: Colors.grey.withOpacity(0.35)),
+              borderRadius: BorderRadius.circular(6),
+            ),
+            child: Row(mainAxisSize: MainAxisSize.min, children: [
+              Icon(icono, size: 20, color: _kAzul),
+              const SizedBox(width: 8),
+              Flexible(child: Text(nombre, overflow: TextOverflow.ellipsis)),
+              const SizedBox(width: 8),
+              Text(_tam(a['tam']), style: const TextStyle(fontSize: 11, color: _kGris)),
+            ]),
+          ),
+        );
+    if (RegExp(r'^image/(jpeg|png|gif|webp|bmp)$').hasMatch(tipo)) {
+      return Padding(
+        padding: const EdgeInsets.only(bottom: 4),
+        child: InkWell(
+          onTap: abrir,
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: ConstrainedBox(
+              constraints: const BoxConstraints(maxWidth: 300, maxHeight: 260),
+              child: Image.network(
+                c.urlArchivo(sala, a['id'].toString()),
+                headers: c.cabeceras(),
+                fit: BoxFit.contain,
+                errorBuilder: (_, __, ___) => ficha(Icons.image_outlined),
+              ),
+            ),
+          ),
+        ),
+      );
+    }
+    if (tipo.startsWith('video/')) return ficha(Icons.movie_outlined);
+    if (tipo == 'application/pdf') return ficha(Icons.picture_as_pdf_outlined);
+    if (tipo.startsWith('audio/')) return ficha(Icons.audiotrack_outlined);
+    return ficha(Icons.insert_drive_file_outlined);
+  }
+
+  Widget _redactar() {
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(8, 6, 12, 10),
+      child: Row(crossAxisAlignment: CrossAxisAlignment.end, children: [
+        IconButton(
+          tooltip: nt('adjuntar'),
+          icon: const Icon(Icons.attach_file),
+          onPressed: _adjuntar,
+        ),
+        Expanded(
+          child: Focus(
+            onKeyEvent: (node, e) {
+              if (e is KeyDownEvent &&
+                  (e.logicalKey == LogicalKeyboardKey.enter ||
+                      e.logicalKey == LogicalKeyboardKey.numpadEnter) &&
+                  !HardwareKeyboard.instance.isShiftPressed) {
+                _enviar();
+                return KeyEventResult.handled;
+              }
+              return KeyEventResult.ignored;
+            },
+            child: TextField(
+              controller: _texto,
+              focusNode: _foco,
+              minLines: 1,
+              maxLines: 5,
+              maxLength: 2000,
+              decoration: InputDecoration(
+                hintText: c.esTecnico ? nt('t_escribir') : nt('escribir'),
+                counterText: '',
+                isDense: true,
+                contentPadding:
+                    const EdgeInsets.symmetric(horizontal: 14, vertical: 11),
+                border: OutlineInputBorder(borderRadius: BorderRadius.circular(18)),
+              ),
+            ),
+          ),
+        ),
+        IconButton(
+          tooltip: nt('enviar'),
+          icon: const Icon(Icons.send, color: _kAzul),
+          onPressed: _enviar,
+        ),
+      ]),
+    );
+  }
+}
