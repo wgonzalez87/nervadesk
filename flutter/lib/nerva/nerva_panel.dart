@@ -1,5 +1,5 @@
 // NERVA DESK: tarjeta "Soporte Nerva" del panel izquierdo y sus diálogos.
-// Taller: estado del técnico, globito de chat y "Solicitar asistencia".
+// Taller: cada técnico con su estado, su globito de chat y su "Solicitar asistencia" (atienden por separado).
 // Técnico: Disponible/Ocupado, pedidos, chat (pestaña) y agenda. Todo en el idioma de la PC (es/it/fr/en).
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
@@ -110,7 +110,7 @@ class _NervaPanelState extends State<NervaPanel> {
     );
   }
 
-  Widget _lineaEstado(String texto, Color color, {Widget? fin}) {
+  Widget _lineaEstado(String texto, Color color) {
     return Row(
       children: [
         Container(
@@ -124,20 +124,19 @@ class _NervaPanelState extends State<NervaPanel> {
               style: const TextStyle(fontSize: 13),
               overflow: TextOverflow.ellipsis),
         ),
-        if (fin != null) fin,
       ],
-    ).marginOnly(top: 4, bottom: fin == null ? 8 : 4);
+    ).marginOnly(top: 4, bottom: 8);
   }
 
-  /// Globito de chat (con la cantidad de mensajes sin leer).
-  Widget _globo({required String tooltip}) {
+  /// Globito de chat con un técnico (con la cantidad de mensajes suyos sin leer).
+  Widget _globo(String usuario, {required String tooltip}) {
     return Obx(() {
-      final sl = c.sinLeer.value;
+      final sl = c.sinLeerDe[usuario] ?? 0;
       return Tooltip(
         message: tooltip,
         child: InkWell(
           borderRadius: BorderRadius.circular(16),
-          onTap: () => abrirPestanaChat(),
+          onTap: () => abrirPestanaChat(sala: usuario),
           child: Padding(
             padding: const EdgeInsets.all(4),
             child: Stack(clipBehavior: Clip.none, children: [
@@ -170,10 +169,7 @@ class _NervaPanelState extends State<NervaPanel> {
 
   Widget _taller(BuildContext context, Color? tenue) {
     final e = n.estado.value;
-    final p = n.pedidoEstado.value;
-    final enCurso = p == 'enviado' || p == 'visto' || p == 'conectando';
-    final puede =
-        (e == 'disponible' || e == 'ocupado') && !n.enviando.value && !enCurso;
+    final ts = n.tecnicosTaller.toList();
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -181,43 +177,94 @@ class _NervaPanelState extends State<NervaPanel> {
         _encabezado(nt('titulo'), tenue, [
           PopupMenuItem(value: 'tecnico', child: Text(nt('t_acceso'))),
         ]),
-        _lineaEstado(nt(e), _colorEstado(e),
-            fin: _globo(tooltip: nt('chatTitulo'))),
-        SizedBox(
-          width: double.infinity,
-          child: ElevatedButton(
-            onPressed: puede ? _dialogoPedido : null,
-            child: n.enviando.value
-                ? const SizedBox(
-                    width: 14,
-                    height: 14,
-                    child: CircularProgressIndicator(strokeWidth: 2))
-                : Text(nt('solicitar'), textAlign: TextAlign.center),
-          ),
-        ),
-        if (p.isNotEmpty)
-          Text(nt(p),
-                  style: TextStyle(
-                      fontSize: 12, color: p == 'conectando' ? _kVerde : tenue))
-              .marginOnly(top: 6),
-        if (n.pedidoError.value.isNotEmpty)
-          Text(n.pedidoError.value,
-                  style: const TextStyle(fontSize: 12, color: _kRojo))
-              .marginOnly(top: 6),
+        // sin la lista (consultando o sin conexión): solo el estado general
+        if (ts.isEmpty) _lineaEstado(nt(e), _colorEstado(e)),
+        ...ts.map((t) => _filaTecnico(t, tenue)),
       ],
     );
   }
 
-  void _dialogoPedido() {
+  /// Un técnico: nombre · país, estado, globito de chat y su botón "Solicitar asistencia".
+  Widget _filaTecnico(Map<String, dynamic> t, Color? tenue) {
+    final u = t['usuario']?.toString() ?? '';
+    final e = t['estado']?.toString() ?? 'fuera';
+    final p = n.pedidoDe[u] ?? '';
+    final error = n.errorDe[u] ?? '';
+    final enCurso = p == 'enviado' || p == 'visto' || p == 'conectando';
+    final enviando = n.enviandoA.value == u;
+    final puede = (e == 'disponible' || e == 'ocupado') &&
+        n.enviandoA.value.isEmpty &&
+        !enCurso;
+    return Padding(
+      padding: const EdgeInsets.only(top: 4, bottom: 8),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        mainAxisSize: MainAxisSize.min,
+        children: [
+          Row(children: [
+            Container(
+              width: 8,
+              height: 8,
+              decoration:
+                  BoxDecoration(color: _colorEstado(e), shape: BoxShape.circle),
+            ),
+            const SizedBox(width: 7),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  Text(nervaNombreTec(t),
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(
+                          fontSize: 13, fontWeight: FontWeight.w600)),
+                  Text(nervaEstadoTec(e),
+                      overflow: TextOverflow.ellipsis,
+                      style: TextStyle(fontSize: 12, color: tenue)),
+                ],
+              ),
+            ),
+            _globo(u,
+                tooltip: nt('chatCon')
+                    .replaceAll('{n}', t['nombre']?.toString() ?? u)),
+          ]),
+          const SizedBox(height: 5),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton(
+              onPressed: puede ? () => _dialogoPedido(t) : null,
+              child: enviando
+                  ? const SizedBox(
+                      width: 14,
+                      height: 14,
+                      child: CircularProgressIndicator(strokeWidth: 2))
+                  : Text(nt('solicitar'), textAlign: TextAlign.center),
+            ),
+          ),
+          if (p.isNotEmpty)
+            Text(nt(p),
+                    style: TextStyle(
+                        fontSize: 12,
+                        color: p == 'conectando' ? _kVerde : tenue))
+                .marginOnly(top: 6),
+          if (error.isNotEmpty)
+            Text(error, style: const TextStyle(fontSize: 12, color: _kRojo))
+                .marginOnly(top: 6),
+        ],
+      ),
+    );
+  }
+
+  void _dialogoPedido(Map<String, dynamic> t) {
+    final u = t['usuario']?.toString() ?? '';
     gFFI.dialogManager.show((setState, close, context) {
       Future<void> confirmar() async {
         close();
-        await n.pedir();
+        await n.pedir(u);
       }
 
       return CustomAlertDialog(
         title: Text(nt('solicitar')),
-        content: Text(nt('confirmarPedido')),
+        content: Text(nt('confirmarPedidoA').replaceAll('{n}', nervaNombreTec(t))),
         actions: [
           dialogButton(nt('cancelar'), onPressed: close, isOutline: true),
           dialogButton(nt('confirmar'), onPressed: confirmar),

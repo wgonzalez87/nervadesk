@@ -1,7 +1,7 @@
 // NERVA DESK: chat sin estar conectado, en una pestaña "Chat" de la ventana principal.
-// - Taller: el globito de la tarjeta "Soporte Nerva" abre su conversación con el soporte. Si el técnico le escribe,
-//   la pestaña se abre sola y la ventana pasa al frente.
-// - Técnico: conversaciones con los talleres (con "Conectar" siempre a mano) y chat del equipo (canales y privados).
+// - Taller: una conversación con CADA técnico (atienden por separado); el globito de cada uno en la tarjeta
+//   "Soporte Nerva" abre la suya. Si un técnico le escribe, se abre sola y la ventana pasa al frente.
+// - Técnico: SUS conversaciones con los talleres (con "Conectar" siempre a mano) y chat del equipo (canales y privados).
 // Todo pasa por la central (desk.devwdg.com): traduce cada mensaje al idioma de quien lo lee y guarda los archivos
 // (que se copian a Google Drive). Los archivos van directo con HttpClient (el cliente de RustDesk solo maneja texto).
 import 'dart:async';
@@ -83,9 +83,10 @@ class NervaChat {
 
   final Map<String, RxList<Map<String, dynamic>>> _msgs = {};
   final Map<String, int> _v = {};
-  final salaAbierta = ''.obs; // técnico: conversación elegida
-  final miSala = ''.obs; // taller: t:<su ID>
+  // Conversación elegida. Técnico: t:<ID> | c:<canal> | d:<a>+<b>. Taller: el usuario del técnico.
+  final salaAbierta = ''.obs;
   final sinLeer = 0.obs;
+  final sinLeerDe = <String, int>{}.obs; // taller: sin leer de cada técnico
   final salas = <Map<String, dynamic>>[].obs;
   final tecnicos = <Map<String, dynamic>>[].obs;
   final yo = <String, dynamic>{}.obs;
@@ -98,7 +99,8 @@ class NervaChat {
   bool _ocupado = false;
   int _tic = 0;
   int _ultimaAlta = 0;
-  int _antes = -1;
+  final Map<String, int> _antesDe = {}; // taller: sin leer de cada técnico en la consulta anterior
+  String _miId = ''; // taller: su ID
   bool _primera = true;
   final Map<String, int> _ultN = {};
 
@@ -152,8 +154,9 @@ class NervaChat {
     salas.clear();
     yo.clear();
     sinLeer.value = 0;
+    sinLeerDe.clear();
     salaAbierta.value = '';
-    _antes = -1;
+    _antesDe.clear();
     _primera = true;
     if (esTecnico) _pestanaTecnico();
     _ciclo();
@@ -202,8 +205,7 @@ class NervaChat {
   Future<void> _cicloTaller() async {
     final id = await n.miId();
     if (id.isEmpty) return;
-    final sala = 't:$id';
-    miSala.value = sala;
+    _miId = id;
     if (_token.isEmpty) {
       final ahora = DateTime.now().millisecondsSinceEpoch;
       if (ahora - _ultimaAlta < 10 * 60000) return;
@@ -220,8 +222,9 @@ class NervaChat {
       await bind.mainSetLocalOption(key: kNervaOptChatToken, value: token);
       habilitado.value = true;
     }
-    final r = await n.central(
-        'GET', '/api/chat?id=$id&v=${_v[sala] ?? 0}&idioma=${nervaIdioma()}',
+    // todas las conversaciones de este taller (una por técnico) en una sola consulta
+    final r = await n.central('GET',
+        '/api/chat/conversaciones?id=$id&v=${_v['*'] ?? 0}&idioma=${nervaIdioma()}',
         taller: _token);
     if (r.statusCode == 401) {
       // el técnico restableció el chat de este equipo: se vuelve a dar de alta
@@ -233,31 +236,55 @@ class NervaChat {
     final j = n.json(r);
     final l = j['idioma']?.toString() ?? '';
     if (kNervaIdiomas.contains(l)) idiomaTaller = l;
-    _fusionar(sala, j['mensajes']);
-    _v[sala] = (j['v'] as num?)?.toInt() ?? 0;
-    final leido = (j['leido'] as num?)?.toInt() ?? 0;
-    final ms = mensajes(sala);
-    var nuevos = ms
-        .where((m) => m['de'] != 'taller' && (m['n'] as num).toInt() > leido)
-        .length;
-    if (nuevos > 0 && await _alFrente()) {
-      await marcarLeido(sala);
-      nuevos = 0;
-    }
-    if (nuevos > 0 && nuevos > _antes) {
-      // le escribió el técnico: la conversación se abre sola
-      abrirPestanaChat(enfocar: true);
-      if (_antes >= 0) {
-        showToast(nt('nuevoMensaje'), timeout: const Duration(seconds: 6));
-        try {
-          if (await windowManager.isMinimized()) await windowManager.restore();
-          await windowManager.show();
-          await windowManager.focus();
-        } catch (_) {}
+    n.ponerTecnicos(j['tecnicos']);
+    final conv = (j['conv'] as Map?) ?? {};
+    final alFrente = await _alFrente();
+    var total = 0;
+    for (final e in conv.entries) {
+      final u = e.key.toString();
+      final x = (e.value is Map) ? e.value as Map : const {};
+      _fusionar(u, x['mensajes']);
+      final leido = (x['leido'] as num?)?.toInt() ?? 0;
+      var nuevos = mensajes(u)
+          .where((m) => m['de'] != 'taller' && (m['n'] as num).toInt() > leido)
+          .length;
+      if (nuevos > 0 && alFrente && salaAbierta.value == u) {
+        await marcarLeido(u);
+        nuevos = 0;
       }
+      final antes = _antesDe[u] ?? -1;
+      if (nuevos > 0 && nuevos > antes) {
+        // le escribió un técnico: su conversación se abre sola (salvo que el taller esté escribiendo en otra)
+        final enOtra = alFrente && salaAbierta.value.isNotEmpty && salaAbierta.value != u;
+        if (!enOtra) abrirPestanaChat(enfocar: true, sala: u);
+        if (antes >= 0) {
+          final t = n.tecnicosTaller.firstWhereOrNull((t) => t['usuario'] == u);
+          showToast(
+              nt('nuevoMensajeDe').replaceAll('{n}', t == null ? nt('titulo') : nervaNombreTec(t)),
+              timeout: const Duration(seconds: 6));
+          if (!alFrente) {
+            try {
+              if (await windowManager.isMinimized()) await windowManager.restore();
+              await windowManager.show();
+              await windowManager.focus();
+            } catch (_) {}
+          }
+        }
+      }
+      _antesDe[u] = nuevos;
+      if (sinLeerDe[u] != nuevos) sinLeerDe[u] = nuevos;
+      total += nuevos;
     }
-    _antes = nuevos;
-    sinLeer.value = nuevos;
+    _v['*'] = (j['v'] as num?)?.toInt() ?? 0;
+    sinLeer.value = total;
+    if (salaAbierta.value.isEmpty && n.tecnicosTaller.isNotEmpty) {
+      // de entrada: el que le escribió, si no el que está disponible, si no el primero
+      final ts = n.tecnicosTaller.toList();
+      final con = ts.firstWhereOrNull((t) => (sinLeerDe[t['usuario']] ?? 0) > 0) ??
+          ts.firstWhereOrNull((t) => t['estado'] == 'disponible') ??
+          ts.first;
+      salaAbierta.value = con['usuario'].toString();
+    }
   }
 
   // ---------------- Técnico ----------------
@@ -334,8 +361,17 @@ class NervaChat {
 
   void abrir(String sala) {
     salaAbierta.value = sala;
-    unawaited(cargarSala(sala));
+    if (esTecnico) {
+      unawaited(cargarSala(sala));
+    } else {
+      // taller: los mensajes ya están (llegan todos juntos); si la está mirando, quedan leídos
+      unawaited(() async {
+        if ((sinLeerDe[sala] ?? 0) > 0 && await _alFrente()) await marcarLeido(sala);
+      }());
+    }
   }
+
+  Future<String> _idTaller() async => _miId.isNotEmpty ? _miId : await n.miId();
 
   Future<void> marcarLeido(String sala) async {
     final ms = mensajes(sala);
@@ -346,8 +382,17 @@ class NervaChat {
         await n.central('POST', '/api/tecnico/chat/leido',
             cuerpo: {'sala': sala, 'n': ult}, tecnico: true);
       } else {
-        await n.central('POST', '/api/chat/leido?id=${sala.substring(2)}',
-            cuerpo: {'n': ult}, taller: _token);
+        await n.central(
+            'POST',
+            '/api/chat/leido?id=${await _idTaller()}&tecnico=${Uri.encodeQueryComponent(sala)}',
+            cuerpo: {'n': ult},
+            taller: _token);
+        final antes = sinLeerDe[sala] ?? 0;
+        if (antes > 0) {
+          sinLeer.value = (sinLeer.value - antes).clamp(0, 9999);
+          sinLeerDe[sala] = 0;
+        }
+        _antesDe[sala] = 0;
       }
     } catch (_) {}
   }
@@ -357,7 +402,9 @@ class NervaChat {
       final r = esTecnico
           ? await n.central('POST', '/api/tecnico/chat/enviar',
               cuerpo: {'sala': sala, 'texto': texto}, tecnico: true)
-          : await n.central('POST', '/api/chat/enviar?id=${sala.substring(2)}',
+          : await n.central(
+              'POST',
+              '/api/chat/enviar?id=${await _idTaller()}&tecnico=${Uri.encodeQueryComponent(sala)}',
               cuerpo: {'texto': texto, 'idioma': nervaIdioma()},
               taller: _token);
       if (r.statusCode != 200) return false;
@@ -403,7 +450,7 @@ class NervaChat {
 
   String urlArchivo(String sala, String fid) => esTecnico
       ? '$kNervaCentral/api/tecnico/chat/archivo/$fid'
-      : '$kNervaCentral/api/chat/archivo/$fid?id=${sala.substring(2)}';
+      : '$kNervaCentral/api/chat/archivo/$fid?id=$_miId';
 
   Future<void> subirArchivos(String sala, List<String> rutas) async {
     for (final p in rutas) {
@@ -428,9 +475,10 @@ class NervaChat {
     final c = HttpClient()..connectionTimeout = const Duration(seconds: 20);
     try {
       final q = Uri.encodeQueryComponent(nombre);
+      final s = Uri.encodeQueryComponent(sala);
       final uri = Uri.parse(esTecnico
-          ? '$kNervaCentral/api/tecnico/chat/archivo?sala=${Uri.encodeQueryComponent(sala)}&nombre=$q'
-          : '$kNervaCentral/api/chat/archivo?id=${sala.substring(2)}&nombre=$q&idioma=${nervaIdioma()}');
+          ? '$kNervaCentral/api/tecnico/chat/archivo?sala=$s&nombre=$q'
+          : '$kNervaCentral/api/chat/archivo?id=${await _idTaller()}&tecnico=$s&nombre=$q&idioma=${nervaIdioma()}');
       final req = await c.postUrl(uri);
       cabeceras().forEach(req.headers.set);
       req.headers.contentType = ContentType.binary;
@@ -529,11 +577,18 @@ class NervaChatPage extends StatelessWidget {
           ),
         );
       }
-      final sala = c.miSala.value;
-      if (sala.isEmpty) {
+      // taller: a la izquierda los técnicos, a la derecha la conversación con el elegido
+      final ts = NervaDesk.i.tecnicosTaller.toList();
+      if (ts.isEmpty) {
         return const Center(child: CircularProgressIndicator());
       }
-      return _Conversacion(key: ValueKey(sala), sala: sala);
+      var sala = c.salaAbierta.value;
+      if (!ts.any((t) => t['usuario'] == sala)) sala = ts.first['usuario'].toString();
+      return Row(children: [
+        SizedBox(width: 240, child: _LateralTaller(abierta: sala)),
+        VerticalDivider(width: 1, thickness: 1, color: Colors.grey.withOpacity(0.25)),
+        Expanded(child: _Conversacion(key: ValueKey('w:$sala'), sala: sala)),
+      ]);
     });
   }
 }
@@ -542,6 +597,75 @@ Widget _punto(Color color) => Container(
     width: 8,
     height: 8,
     decoration: BoxDecoration(color: color, shape: BoxShape.circle));
+
+Color _colorTec(String? e) => e == 'disponible'
+    ? _kVerde
+    : e == 'ocupado'
+        ? _kAmbar
+        : Colors.grey.withOpacity(0.5);
+
+/// Taller: lista de técnicos (cada uno con su conversación).
+class _LateralTaller extends StatelessWidget {
+  final String abierta;
+  const _LateralTaller({Key? key, required this.abierta}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final c = NervaChat.i;
+    return Column(children: [
+      SizedBox(
+        height: 48,
+        child: Row(children: [
+          const SizedBox(width: 14),
+          Expanded(
+            child: Text(nt('titulo'),
+                overflow: TextOverflow.ellipsis,
+                style: const TextStyle(fontSize: 16, fontWeight: FontWeight.w600)),
+          ),
+        ]),
+      ),
+      Divider(height: 1, color: Colors.grey.withOpacity(0.25)),
+      Expanded(
+        child: Obx(() {
+          final ts = NervaDesk.i.tecnicosTaller.toList();
+          return ListView(
+            children: ts.map((t) {
+              final u = t['usuario'].toString();
+              final e = t['estado']?.toString() ?? 'fuera';
+              final sl = c.sinLeerDe[u] ?? 0;
+              return InkWell(
+                onTap: () => c.abrir(u),
+                child: Container(
+                  color: u == abierta ? _kAzul.withOpacity(0.14) : null,
+                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
+                  child: Row(children: [
+                    _punto(_colorTec(e)),
+                    const SizedBox(width: 10),
+                    Expanded(
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Text(nervaNombreTec(t),
+                              overflow: TextOverflow.ellipsis,
+                              style: TextStyle(
+                                  fontWeight: sl > 0 ? FontWeight.w600 : FontWeight.normal)),
+                          Text(nervaEstadoTec(e),
+                              overflow: TextOverflow.ellipsis,
+                              style: const TextStyle(fontSize: 12, color: _kGris)),
+                        ],
+                      ),
+                    ),
+                    if (sl > 0) _globoN(sl).marginOnly(left: 6),
+                  ]),
+                ),
+              );
+            }).toList(),
+          );
+        }),
+      ),
+    ]);
+  }
+}
 
 Widget _globoN(int n) => Container(
       constraints: const BoxConstraints(minWidth: 18),
@@ -784,7 +908,8 @@ class _ConversacionState extends State<_Conversacion> {
   bool _arrastrando = false;
 
   String get sala => widget.sala;
-  bool get esTaller => sala.startsWith('t:');
+  // técnico mirando la conversación con un taller (del lado del taller, sala = usuario del técnico)
+  bool get esTaller => c.esTecnico && sala.startsWith('t:');
   String get idTaller => esTaller ? sala.substring(2) : '';
 
   @override
@@ -868,9 +993,10 @@ class _ConversacionState extends State<_Conversacion> {
       Color? colorSub;
       final acciones = <Widget>[];
       if (!c.esTecnico) {
-        titulo = nt('chatTitulo');
-        final e = NervaDesk.i.estado.value;
-        sub = nt(e);
+        final t = NervaDesk.i.tecnicosTaller.firstWhereOrNull((t) => t['usuario'] == sala);
+        final e = t?['estado']?.toString() ?? 'fuera';
+        titulo = t == null ? nt('chatTitulo') : nervaNombreTec(t);
+        sub = nervaEstadoTec(e);
         colorSub = e == 'disponible'
             ? _kVerde
             : e == 'ocupado'
@@ -1013,11 +1139,10 @@ class _ConversacionState extends State<_Conversacion> {
         m['idioma'] != idioma &&
         trad.isNotEmpty;
     final pendiente = !mio && (m['pend'] is List) && (m['pend'] as List).contains(idioma);
+    // nombre del autor solo donde habla más de uno (taller: cada conversación es con un solo técnico)
     String? autor;
     if (!mio && tec && _info?['tipo'] != 'directo') {
       autor = de == 'taller' ? (_info?['titulo']?.toString() ?? m['autor']?.toString()) : m['autor']?.toString();
-    } else if (!mio && !tec) {
-      autor = nt('titulo');
     }
     final hora = DateTime.fromMillisecondsSinceEpoch((m['t'] as num).toInt());
     final verOriginal = _originales.contains(n);

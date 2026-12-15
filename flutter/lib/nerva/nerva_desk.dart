@@ -1,6 +1,6 @@
 // NERVA DESK: soporte remoto para los talleres Nerva, contra la central propia (desk.devwdg.com).
-// - Taller: ve si el técnico está disponible y pide asistencia con un botón.
-// - Técnico (con su clave cargada): estado Disponible/Ocupado, pedidos y agenda de talleres.
+// - Taller: ve a cada técnico (nombre, país y estado) y le pide asistencia al que elige.
+// - Técnico (con su clave cargada): estado Disponible/Ocupado, SUS pedidos y la agenda de talleres.
 // - Chat de la sesión: cada lado traduce lo que RECIBE al idioma de su Windows (es/it/fr/en), vía la central.
 // - Chat sin conexión (taller ↔ soporte y equipo de técnicos): nerva_chat.dart.
 // Toda la interfaz (taller y técnico) sigue el idioma de la PC.
@@ -246,6 +246,44 @@ const Map<String, Map<String, String>> _textos = {
     'it': 'Vedi originale',
     'fr': 'Voir l\'original',
     'en': 'Show original'
+  },
+  // ---- un técnico (el taller elige a quién pedirle asistencia o escribirle) ----
+  'eDisponible': {
+    'es': 'Disponible',
+    'it': 'Disponibile',
+    'fr': 'Disponible',
+    'en': 'Available'
+  },
+  'eOcupado': {'es': 'Ocupado', 'it': 'Occupato', 'fr': 'Occupé', 'en': 'Busy'},
+  'eFuera': {
+    'es': 'Fuera de línea',
+    'it': 'Non in linea',
+    'fr': 'Hors ligne',
+    'en': 'Offline'
+  },
+  'confirmarPedidoA': {
+    'es': '¿Desea solicitar asistencia a {n}?',
+    'it': 'Vuole richiedere l\'assistenza di {n}?',
+    'fr': 'Voulez-vous demander l\'assistance de {n} ?',
+    'en': 'Do you want to request assistance from {n}?'
+  },
+  'fueraTec': {
+    'es': '{n} no está en línea.',
+    'it': '{n} non è in linea.',
+    'fr': '{n} n\'est pas en ligne.',
+    'en': '{n} is not online.'
+  },
+  'chatCon': {
+    'es': 'Chat con {n}',
+    'it': 'Chat con {n}',
+    'fr': 'Discussion avec {n}',
+    'en': 'Chat with {n}'
+  },
+  'nuevoMensajeDe': {
+    'es': 'Nuevo mensaje de {n}',
+    'it': 'Nuovo messaggio da {n}',
+    'fr': 'Nouveau message de {n}',
+    'en': 'New message from {n}'
   },
   // ---- técnico ----
   't_titulo': {
@@ -632,16 +670,33 @@ String nt(String clave) {
   return t[nervaIdioma()] ?? t['en'] ?? clave;
 }
 
+/// "Nombre · País" de un técnico, como lo ve el taller.
+String nervaNombreTec(Map t) {
+  final nombre = (t['nombre'] ?? t['usuario'] ?? '').toString();
+  final pais = (t['pais'] ?? '').toString();
+  return pais.isEmpty ? nombre : '$nombre · $pais';
+}
+
+/// Estado de un técnico (disponible | ocupado | fuera) en el idioma de esta PC.
+String nervaEstadoTec(String e) => e == 'disponible'
+    ? nt('eDisponible')
+    : e == 'ocupado'
+        ? nt('eOcupado')
+        : nt('eFuera');
+
 class NervaDesk {
   NervaDesk._();
   static final NervaDesk i = NervaDesk._();
 
   // Estado del soporte: cargando | disponible | ocupado | fuera | sincentral | clavemala
+  // (taller: el mejor de todos los técnicos; técnico: como lo ven a él)
   final estado = 'cargando'.obs;
-  // Pedido del taller: '' | enviado | visto | conectando | atendido
-  final pedidoEstado = ''.obs;
-  final pedidoError = ''.obs;
-  final enviando = false.obs;
+  // Taller: cada técnico con su estado [{usuario, nombre, pais, estado}]; el taller elige a quién pedirle asistencia
+  final tecnicosTaller = <Map<String, dynamic>>[].obs;
+  // Pedido del taller a cada técnico: usuario -> '' | enviado | visto | conectando | atendido
+  final pedidoDe = <String, String>{}.obs;
+  final errorDe = <String, String>{}.obs;
+  final enviandoA = ''.obs; // usuario al que se está enviando el pedido
 
   // Técnico
   final esTecnico = false.obs;
@@ -651,12 +706,12 @@ class NervaDesk {
   final vistos = <String, int>{}.obs;
   final pendientes = 0.obs;
 
-  int? _pedidoN;
+  final Map<String, int> _pedidoN = {};
   String _miId = '';
   bool _iniciado = false;
   bool _primeraCarga = true;
   Timer? _timerEstado;
-  Timer? _timerPedido;
+  final Map<String, Timer> _timersPedido = {};
   final Set<int> _avisados = {};
   final Map<String, String> _idiomaPeer = {};
 
@@ -746,7 +801,10 @@ class NervaDesk {
 
   void detener() {
     _timerEstado?.cancel();
-    _timerPedido?.cancel();
+    for (final t in _timersPedido.values) {
+      t.cancel();
+    }
+    _timersPedido.clear();
     _iniciado = false;
   }
 
@@ -765,61 +823,83 @@ class NervaDesk {
       final id = await _id();
       final r =
           await _req('GET', '/api/estado?id=${Uri.encodeQueryComponent(id)}');
-      estado.value = r.statusCode == 200
-          ? (_json(r)['estado']?.toString() ?? 'fuera')
-          : 'sincentral';
+      if (r.statusCode == 200) {
+        final j = _json(r);
+        estado.value = j['estado']?.toString() ?? 'fuera';
+        ponerTecnicos(j['tecnicos']);
+      } else {
+        estado.value = 'sincentral';
+      }
     } catch (_) {
       estado.value = 'sincentral';
     }
   }
 
-  Future<void> pedir() async {
-    if (enviando.value) return;
-    enviando.value = true;
-    pedidoError.value = '';
-    try {
-      final id = await _id();
-      final r = await _req('POST', '/api/pedido',
-          cuerpo: {'id': id, 'idioma': nervaIdioma()});
-      if (r.statusCode == 200) {
-        final j = _json(r);
-        _pedidoN = (j['n'] as num?)?.toInt();
-        pedidoEstado.value = j['estado']?.toString() ?? 'enviado';
-        _seguirPedido();
-      } else if (r.statusCode == 409) {
-        estado.value = 'fuera';
-        pedidoError.value = nt('fuera');
-      } else if (r.statusCode == 429) {
-        pedidoError.value = nt('limite');
-      } else {
-        pedidoError.value = nt('errorEnvio');
-      }
-    } catch (_) {
-      pedidoError.value = nt('errorEnvio');
-    } finally {
-      enviando.value = false;
+  /// Lista de técnicos que ve el taller (la traen el estado y el chat).
+  void ponerTecnicos(dynamic l) {
+    if (l is! List) return;
+    final ts = l.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+    if (jsonEncode(ts) != jsonEncode(tecnicosTaller.toList())) {
+      tecnicosTaller.assignAll(ts);
     }
   }
 
-  void _seguirPedido() {
-    _timerPedido?.cancel();
+  String _nombreDe(String usuario) {
+    final t = tecnicosTaller.firstWhereOrNull((t) => t['usuario'] == usuario);
+    return t == null ? usuario : (t['nombre']?.toString() ?? usuario);
+  }
+
+  /// El taller pide asistencia a un técnico.
+  Future<void> pedir(String tecnico) async {
+    if (enviandoA.value.isNotEmpty) return;
+    enviandoA.value = tecnico;
+    errorDe.remove(tecnico);
+    try {
+      final id = await _id();
+      final r = await _req('POST', '/api/pedido',
+          cuerpo: {'id': id, 'tecnico': tecnico, 'idioma': nervaIdioma()});
+      if (r.statusCode == 200) {
+        final j = _json(r);
+        final n = (j['n'] as num?)?.toInt();
+        if (n != null) _pedidoN[tecnico] = n;
+        pedidoDe[tecnico] = j['estado']?.toString() ?? 'enviado';
+        _seguirPedido(tecnico);
+      } else if (r.statusCode == 409) {
+        errorDe[tecnico] = nt('fueraTec').replaceAll('{n}', _nombreDe(tecnico));
+        unawaited(_consultarEstado());
+      } else if (r.statusCode == 429) {
+        errorDe[tecnico] = nt('limite');
+      } else {
+        errorDe[tecnico] = nt('errorEnvio');
+      }
+    } catch (_) {
+      errorDe[tecnico] = nt('errorEnvio');
+    } finally {
+      enviandoA.value = '';
+    }
+  }
+
+  void _seguirPedido(String tecnico) {
+    _timersPedido[tecnico]?.cancel();
     final desde = DateTime.now();
-    _timerPedido = Timer.periodic(const Duration(seconds: 10), (t) async {
-      if (_pedidoN == null || DateTime.now().difference(desde).inMinutes > 90) {
+    _timersPedido[tecnico] =
+        Timer.periodic(const Duration(seconds: 10), (t) async {
+      final n = _pedidoN[tecnico];
+      if (n == null || DateTime.now().difference(desde).inMinutes > 90) {
         t.cancel();
         return;
       }
       try {
         final id = await _id();
         final r = await _req(
-            'GET', '/api/pedido/$_pedidoN?id=${Uri.encodeQueryComponent(id)}');
+            'GET', '/api/pedido/$n?id=${Uri.encodeQueryComponent(id)}');
         if (r.statusCode != 200) return;
         final e = _json(r)['estado']?.toString() ?? '';
-        pedidoEstado.value = e;
+        pedidoDe[tecnico] = e;
         if (e == 'atendido') {
           t.cancel();
           Timer(const Duration(minutes: 2), () {
-            if (pedidoEstado.value == 'atendido') pedidoEstado.value = '';
+            if (pedidoDe[tecnico] == 'atendido') pedidoDe.remove(tecnico);
           });
         }
       } catch (_) {}
