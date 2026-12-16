@@ -3,6 +3,7 @@
 // - Técnico (con su clave cargada): estado Disponible/Ocupado, SUS pedidos y la agenda de talleres.
 // - Chat de la sesión: cada lado traduce lo que RECIBE al idioma de su Windows (es/it/fr/en), vía la central.
 // - Chat sin conexión (taller ↔ soporte y equipo de técnicos): nerva_chat.dart.
+// - Actualizaciones con el botón Actualizar del panel: nerva_update.dart.
 // Toda la interfaz (taller y técnico) sigue el idioma de la PC.
 import 'dart:async';
 import 'dart:convert';
@@ -660,6 +661,61 @@ const Map<String, Map<String, String>> _textos = {
     'it': 'Messaggio da ',
     'fr': 'Message de ',
     'en': 'Message from '
+  },
+  // ---- actualizaciones (nerva_update.dart) ----
+  'u_hay': {
+    'es': 'Hay una versión nueva de NervaDesk',
+    'it': 'È disponibile una nuova versione di NervaDesk',
+    'fr': 'Une nouvelle version de NervaDesk est disponible',
+    'en': 'A new version of NervaDesk is available'
+  },
+  'u_actualizar': {
+    'es': 'Actualizar',
+    'it': 'Aggiorna',
+    'fr': 'Mettre à jour',
+    'en': 'Update'
+  },
+  'u_descargando': {
+    'es': 'Descargando… {n}%',
+    'it': 'Download in corso… {n}%',
+    'fr': 'Téléchargement… {n} %',
+    'en': 'Downloading… {n}%'
+  },
+  'u_instalando': {
+    'es': 'Instalando. Si Windows pide permiso, toque «Sí»: NervaDesk se cierra y vuelve a abrirse solo.',
+    'it': 'Installazione in corso. Se Windows chiede l’autorizzazione, scelga «Sì»: NervaDesk si chiude e si riapre da solo.',
+    'fr': 'Installation en cours. Si Windows demande l’autorisation, cliquez sur « Oui » : NervaDesk se ferme puis se rouvre tout seul.',
+    'en': 'Installing. If Windows asks for permission, click “Yes”: NervaDesk will close and reopen by itself.'
+  },
+  'u_reiniciando': {
+    'es': 'NervaDesk se cierra y vuelve a abrirse con la versión nueva.',
+    'it': 'NervaDesk si chiude e si riapre con la nuova versione.',
+    'fr': 'NervaDesk se ferme et se rouvre avec la nouvelle version.',
+    'en': 'NervaDesk will close and reopen with the new version.'
+  },
+  'u_reabrir': {
+    'es': 'Listo. Cierre y vuelva a abrir NervaDesk.',
+    'it': 'Fatto. Chiuda e riapra NervaDesk.',
+    'fr': 'Terminé. Fermez puis rouvrez NervaDesk.',
+    'en': 'Done. Close and reopen NervaDesk.'
+  },
+  'u_error': {
+    'es': 'No se pudo actualizar. Intente de nuevo más tarde.',
+    'it': 'Aggiornamento non riuscito. Riprovi più tardi.',
+    'fr': 'La mise à jour a échoué. Réessayez plus tard.',
+    'en': 'The update failed. Please try again later.'
+  },
+  'u_cancelado': {
+    'es': 'Se canceló la instalación. Toque «Actualizar» para intentarlo de nuevo.',
+    'it': 'Installazione annullata. Prema «Aggiorna» per riprovare.',
+    'fr': 'Installation annulée. Cliquez sur « Mettre à jour » pour réessayer.',
+    'en': 'The installation was cancelled. Click “Update” to try again.'
+  },
+  'u_version': {
+    'es': 'Versión {n}',
+    'it': 'Versione {n}',
+    'fr': 'Version {n}',
+    'en': 'Version {n}'
   },
 };
 

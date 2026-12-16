@@ -1,6 +1,7 @@
 // NERVA DESK: tarjeta "Soporte Nerva" del panel izquierdo y sus diálogos.
 // Taller: cada técnico con su estado, su globito de chat y su "Solicitar asistencia" (atienden por separado).
 // Técnico: Disponible/Ocupado, pedidos, chat (pestaña) y agenda. Todo en el idioma de la PC (es/it/fr/en).
+// Los dos: aviso de versión nueva con el botón Actualizar (nerva_update.dart) y el número de versión en el menú ⋮.
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 import 'package:url_launcher/url_launcher.dart';
@@ -8,6 +9,7 @@ import 'package:url_launcher/url_launcher.dart';
 import '../common.dart';
 import 'nerva_chat.dart';
 import 'nerva_desk.dart';
+import 'nerva_update.dart';
 
 const Color _kVerde = Color(0xFF3FB950);
 const Color _kAmbar = Color(0xFFD29922);
@@ -52,12 +54,14 @@ class NervaPanel extends StatefulWidget {
 class _NervaPanelState extends State<NervaPanel> {
   final NervaDesk n = NervaDesk.i;
   final NervaChat c = NervaChat.i;
+  final NervaUpdate u = NervaUpdate.i;
 
   @override
   void initState() {
     super.initState();
     n.iniciar();
     c.iniciar();
+    u.iniciar();
   }
 
   @override
@@ -102,12 +106,83 @@ class _NervaPanelState extends State<NervaPanel> {
             iconSize: 16,
             tooltip: '',
             icon: Icon(Icons.more_vert, size: 16, color: tenue),
-            itemBuilder: (_) => items,
+            itemBuilder: (_) => [
+              ...items,
+              const PopupMenuDivider(),
+              PopupMenuItem<String>(
+                  enabled: false,
+                  value: 'version',
+                  child: Text(
+                      'NervaDesk · ${nt('u_version').replaceAll('{n}', '$kNervaVersion')}',
+                      style: const TextStyle(fontSize: 12))),
+            ],
             onSelected: _menu,
           ),
         ],
       ),
     );
+  }
+
+  /// Aviso de versión nueva con el botón Actualizar (y el avance de la descarga e instalación).
+  Widget _avisoActualizacion(Color? tenue) {
+    return Obx(() {
+      if (u.nueva.value == null) return const SizedBox.shrink();
+      final e = u.estado.value;
+      final notas = u.notas();
+      final p = u.progreso.value;
+      return Container(
+        width: double.infinity,
+        margin: const EdgeInsets.only(top: 2, bottom: 8),
+        padding: const EdgeInsets.all(8),
+        decoration: BoxDecoration(
+          border: Border.all(color: _kAzul.withOpacity(0.6)),
+          borderRadius: BorderRadius.circular(6),
+        ),
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Row(children: [
+              const Icon(Icons.system_update_alt, size: 16, color: _kAzul),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(nt('u_hay'),
+                    style: const TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w600)),
+              ),
+            ]),
+            if (notas.isNotEmpty)
+              Text(notas, style: TextStyle(fontSize: 12, color: tenue))
+                  .marginOnly(top: 4),
+            const SizedBox(height: 6),
+            if (e == 'descargando') ...[
+              LinearProgressIndicator(value: p > 0 ? p : null),
+              Text(nt('u_descargando').replaceAll('{n}', '${(p * 100).round()}'),
+                      style: TextStyle(fontSize: 12, color: tenue))
+                  .marginOnly(top: 4),
+            ] else if (e == 'instalando')
+              Text(u.esPortable ? nt('u_reiniciando') : nt('u_instalando'),
+                  style: const TextStyle(fontSize: 12))
+            else if (e == 'reabrir')
+              Text(nt('u_reabrir'),
+                  style: const TextStyle(fontSize: 12, color: _kVerde))
+            else ...[
+              SizedBox(
+                width: double.infinity,
+                child: ElevatedButton(
+                  onPressed: u.actualizar,
+                  child: Text(nt('u_actualizar')),
+                ),
+              ),
+              if (e == 'error')
+                Text(u.error.value,
+                        style: const TextStyle(fontSize: 12, color: _kRojo))
+                    .marginOnly(top: 6),
+            ],
+          ],
+        ),
+      );
+    });
   }
 
   Widget _lineaEstado(String texto, Color color) {
@@ -177,6 +252,7 @@ class _NervaPanelState extends State<NervaPanel> {
         _encabezado(nt('titulo'), tenue, [
           PopupMenuItem(value: 'tecnico', child: Text(nt('t_acceso'))),
         ]),
+        _avisoActualizacion(tenue),
         // sin la lista (consultando o sin conexión): solo el estado general
         if (ts.isEmpty) _lineaEstado(nt(e), _colorEstado(e)),
         ...ts.map((t) => _filaTecnico(t, tenue)),
@@ -322,6 +398,7 @@ class _NervaPanelState extends State<NervaPanel> {
           PopupMenuItem(value: 'web', child: Text(nt('t_chatCelular'))),
           PopupMenuItem(value: 'salir', child: Text(nt('t_salir'))),
         ]),
+        _avisoActualizacion(tenue),
         _lineaEstado(texto, _colorEstado(e)),
         Row(children: [
           opcion('disponible', nt('t_disponible')),

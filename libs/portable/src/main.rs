@@ -247,6 +247,8 @@ fn execute(path: PathBuf, args: Vec<String>, _ui: bool) {
     }
 
     cmd.env(APPNAME_RUNTIME_ENV_KEY, exe_name);
+    // NERVA DESK: ruta de este .exe, para que el botón Actualizar reemplace este archivo por la versión nueva.
+    cmd.env("NERVA_PORTABLE_EXE", &exe);
     if use_null_stdio() {
         cmd.stdin(Stdio::null())
             .stdout(Stdio::null())

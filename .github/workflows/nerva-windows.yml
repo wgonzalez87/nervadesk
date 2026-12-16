@@ -11,6 +11,10 @@ on:
         description: "Firmar los ejecutables (todavía no hay certificado configurado)"
         type: boolean
         default: false
+      version:
+        description: "Número de versión de NervaDesk (vacío = el del código: kNervaVersion en flutter/lib/nerva/nerva_update.dart)"
+        type: string
+        default: ""
 
 permissions:
   contents: read
@@ -64,6 +68,20 @@ jobs:
         run: |
           sed -i 's/\(APP_NAME: RwLock<String> = RwLock::new("\)RustDesk"/\1NervaDesk"/' libs/hbb_common/src/config.rs
           grep -q 'APP_NAME: RwLock<String> = RwLock::new("NervaDesk"' libs/hbb_common/src/config.rs || { echo "::error::no se pudo cambiar APP_NAME"; exit 1; }
+
+      - name: Nerva - número de versión
+        # El botón Actualizar compara kNervaVersion con la versión que publica la central (actualizaciones\version.json).
+        shell: bash
+        env:
+          NERVA_VERSION: ${{ inputs.version }}
+        run: |
+          F=flutter/lib/nerva/nerva_update.dart
+          if [ -n "$NERVA_VERSION" ]; then
+            [[ "$NERVA_VERSION" =~ ^[0-9]{1,6}$ ]] || { echo "::error::version tiene que ser un número"; exit 1; }
+            sed -i "s/^const int kNervaVersion = [0-9]*;/const int kNervaVersion = $NERVA_VERSION;/" $F
+            grep -q "^const int kNervaVersion = $NERVA_VERSION;" $F || { echo "::error::no se pudo poner la versión"; exit 1; }
+          fi
+          grep "^const int kNervaVersion" $F
 
       - name: Install LLVM and Clang
         uses: KyleMayes/install-llvm-action@ebc0426251bc40c7cd31162802432c68818ab8f0 # v2.0.9
