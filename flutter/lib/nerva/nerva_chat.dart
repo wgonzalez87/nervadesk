@@ -1,7 +1,10 @@
 // NERVA DESK: chat sin estar conectado, en una pestaña "Chat" de la ventana principal.
 // - Taller: una conversación con CADA técnico (atienden por separado); el globito de cada uno en la tarjeta
 //   "Soporte Nerva" abre la suya. Si un técnico le escribe, se abre sola y la ventana pasa al frente.
-// - Técnico: SUS conversaciones con los talleres (con "Conectar" siempre a mano) y chat del equipo (canales y privados).
+//   Garantías: una conversación por VIN con el técnico que elige; lo que sube queda en la carpeta de ese VIN.
+//   Abajo a la izquierda, el QR para seguir el chat en el celular (app web /taller/).
+// - Técnico: SUS conversaciones con los talleres (con "Conectar" siempre a mano), sus garantías y el chat del equipo
+//   (canales y privados). Menú ⋮ → «Chat en el celular»: QR para entrar a /equipo/ sin escribir la clave.
 // Todo pasa por la central (desk.devwdg.com): traduce cada mensaje al idioma de quien lo lee y guarda los archivos
 // (que se copian a Google Drive). Los archivos van directo con HttpClient (el cliente de RustDesk solo maneja texto).
 import 'dart:async';
@@ -14,6 +17,7 @@ import 'package:flutter/material.dart';
 import 'package:flutter/services.dart';
 import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 import 'package:window_manager/window_manager.dart';
 
@@ -55,6 +59,27 @@ String _tam(dynamic n) {
 String _idBonito(String id) =>
     id.replaceAllMapped(RegExp(r'(\d{3})(?=\d)'), (m) => '${m[1]} ');
 
+/// "recién", "hace 5 min", ... (para los celulares vinculados)
+String nervaHaceCuanto(dynamic ms) {
+  if (ms is! num) return '';
+  final d = DateTime.now()
+      .difference(DateTime.fromMillisecondsSinceEpoch(ms.toInt()));
+  if (d.inMinutes < 1) return nt('t_recien');
+  if (d.inMinutes < 60) return nt('t_haceMin').replaceAll('{n}', '${d.inMinutes}');
+  if (d.inHours < 24) return nt('t_haceH').replaceAll('{n}', '${d.inHours}');
+  return nt('t_haceD').replaceAll('{n}', '${d.inDays}');
+}
+
+/// VIN como lo guarda la central: mayúsculas, sin espacios ni guiones; O y Q son 0, I es 1.
+String nervaNormVin(String x) => x
+    .toUpperCase()
+    .replaceAll(RegExp(r'[\s.\-_/]'), '')
+    .replaceAll(RegExp(r'[OQ]'), '0')
+    .replaceAll('I', '1');
+bool nervaVinValido(String v) => RegExp(r'^[A-HJ-NPR-Z0-9]{17}$').hasMatch(v);
+const TextStyle _kEstiloVin =
+    TextStyle(fontFamily: 'Consolas', fontFamilyFallback: ['monospace'], letterSpacing: 0.5);
+
 /// Abre (o muestra) la pestaña Chat. enfocar=false: la agrega sin dejar de mostrar la pestaña actual.
 void abrirPestanaChat({bool enfocar = true, String? sala}) {
   try {
@@ -83,10 +108,12 @@ class NervaChat {
 
   final Map<String, RxList<Map<String, dynamic>>> _msgs = {};
   final Map<String, int> _v = {};
-  // Conversación elegida. Técnico: t:<ID> | c:<canal> | d:<a>+<b>. Taller: el usuario del técnico.
+  // Conversación elegida. Técnico: t:<ID> | g:<ID>:<VIN> | c:<canal> | d:<a>+<b>.
+  // Taller: el usuario del técnico o g:<VIN> (una garantía).
   final salaAbierta = ''.obs;
   final sinLeer = 0.obs;
-  final sinLeerDe = <String, int>{}.obs; // taller: sin leer de cada técnico
+  final sinLeerDe = <String, int>{}.obs; // taller: sin leer de cada técnico y de cada garantía
+  final garantias = <Map<String, dynamic>>[].obs; // taller: [{vin, tecnico, creada, ult, n, leido}]
   final salas = <Map<String, dynamic>>[].obs;
   final tecnicos = <Map<String, dynamic>>[].obs;
   final yo = <String, dynamic>{}.obs;
@@ -155,6 +182,7 @@ class NervaChat {
     yo.clear();
     sinLeer.value = 0;
     sinLeerDe.clear();
+    garantias.clear();
     salaAbierta.value = '';
     _antesDe.clear();
     _primera = true;
@@ -238,11 +266,23 @@ class NervaChat {
     if (kNervaIdiomas.contains(l)) idiomaTaller = l;
     n.ponerTecnicos(j['tecnicos']);
     final conv = (j['conv'] as Map?) ?? {};
+    final gs = ((j['garantias'] as List?) ?? [])
+        .whereType<Map>()
+        .map((e) => Map<String, dynamic>.from(e))
+        .toList();
+    final sinMsgs = gs.map((g) => Map<String, dynamic>.from(g)..remove('mensajes')).toList();
+    if (jsonEncode(sinMsgs) != jsonEncode(garantias.toList())) garantias.assignAll(sinMsgs);
+    // una entrada por conversación: cada técnico (clave = su usuario) y cada garantía (clave = g:<VIN>)
+    final entradas = <String, Map>{
+      for (final e in conv.entries)
+        e.key.toString(): (e.value is Map) ? e.value as Map : const {},
+      for (final g in gs) 'g:${g['vin']}': g,
+    };
     final alFrente = await _alFrente();
     var total = 0;
-    for (final e in conv.entries) {
-      final u = e.key.toString();
-      final x = (e.value is Map) ? e.value as Map : const {};
+    for (final e in entradas.entries) {
+      final u = e.key;
+      final x = e.value;
       _fusionar(u, x['mensajes']);
       final leido = (x['leido'] as num?)?.toInt() ?? 0;
       var nuevos = mensajes(u)
@@ -259,8 +299,12 @@ class NervaChat {
         if (!enOtra) abrirPestanaChat(enfocar: true, sala: u);
         if (antes >= 0) {
           final t = n.tecnicosTaller.firstWhereOrNull((t) => t['usuario'] == u);
-          showToast(
-              nt('nuevoMensajeDe').replaceAll('{n}', t == null ? nt('titulo') : nervaNombreTec(t)),
+          final de = u.startsWith('g:')
+              ? '${nt('g_una')} ${u.substring(2)}'
+              : t == null
+                  ? nt('titulo')
+                  : nervaNombreTec(t);
+          showToast(nt('nuevoMensajeDe').replaceAll('{n}', de),
               timeout: const Duration(seconds: 6));
           if (!alFrente) {
             try {
@@ -373,6 +417,32 @@ class NervaChat {
 
   Future<String> _idTaller() async => _miId.isNotEmpty ? _miId : await n.miId();
 
+  // Taller: a qué conversación va lo que manda (tecnico=<usuario> o garantia=<VIN>)
+  String _dest(String sala) => sala.startsWith('g:')
+      ? 'garantia=${Uri.encodeQueryComponent(sala.substring(2))}'
+      : 'tecnico=${Uri.encodeQueryComponent(sala)}';
+
+  /// Taller: el chat ya está dado de alta en la central (se puede pedir el QR, abrir garantías...)
+  bool get chatListo => _token.isNotEmpty && habilitado.value;
+
+  /// Taller: abre (o vuelve a abrir) la garantía de ese VIN con un técnico.
+  /// Devuelve la sala 'g:<VIN>' (el VIN como lo guardó la central), 'vin' si el VIN no vale o '' si no se pudo.
+  Future<String> crearGarantia(String vin, String tecnico) async {
+    try {
+      if (!chatListo) return '';
+      final r = await n.central('POST', '/api/chat/garantia?id=${await _idTaller()}',
+          cuerpo: {'vin': vin, 'tecnico': tecnico}, taller: _token);
+      if (r.statusCode == 400 && n.json(r)['error'] == 'vin') return 'vin';
+      if (r.statusCode != 200) return '';
+      final v = ((n.json(r)['garantia'] as Map?) ?? {})['vin']?.toString() ?? '';
+      if (v.isEmpty) return '';
+      await _cicloTaller();
+      return 'g:$v';
+    } catch (_) {
+      return '';
+    }
+  }
+
   Future<void> marcarLeido(String sala) async {
     final ms = mensajes(sala);
     if (ms.isEmpty) return;
@@ -383,10 +453,8 @@ class NervaChat {
             cuerpo: {'sala': sala, 'n': ult}, tecnico: true);
       } else {
         await n.central(
-            'POST',
-            '/api/chat/leido?id=${await _idTaller()}&tecnico=${Uri.encodeQueryComponent(sala)}',
-            cuerpo: {'n': ult},
-            taller: _token);
+            'POST', '/api/chat/leido?id=${await _idTaller()}&${_dest(sala)}',
+            cuerpo: {'n': ult}, taller: _token);
         final antes = sinLeerDe[sala] ?? 0;
         if (antes > 0) {
           sinLeer.value = (sinLeer.value - antes).clamp(0, 9999);
@@ -403,8 +471,7 @@ class NervaChat {
           ? await n.central('POST', '/api/tecnico/chat/enviar',
               cuerpo: {'sala': sala, 'texto': texto}, tecnico: true)
           : await n.central(
-              'POST',
-              '/api/chat/enviar?id=${await _idTaller()}&tecnico=${Uri.encodeQueryComponent(sala)}',
+              'POST', '/api/chat/enviar?id=${await _idTaller()}&${_dest(sala)}',
               cuerpo: {'texto': texto, 'idioma': nervaIdioma()},
               taller: _token);
       if (r.statusCode != 200) return false;
@@ -484,6 +551,42 @@ class NervaChat {
     }
   }
 
+  // ---------------- Celular del técnico (app web /equipo/ sin escribir la clave) ----------------
+
+  Future<String?> codigoCelularTecnico() async {
+    try {
+      final r = await n.central('POST', '/api/tecnico/chat/movil/codigo', tecnico: true);
+      if (r.statusCode != 200) return null;
+      final c = n.json(r)['codigo']?.toString() ?? '';
+      return c.isEmpty ? null : c;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<List<Map<String, dynamic>>?> celularesTecnico() async {
+    try {
+      final r = await n.central('GET', '/api/tecnico/chat/moviles', tecnico: true);
+      if (r.statusCode != 200) return null;
+      return ((n.json(r)['moviles'] as List?) ?? [])
+          .whereType<Map>()
+          .map((m) => Map<String, dynamic>.from(m))
+          .toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> quitarCelularTecnico(String mid) async {
+    try {
+      final r = await n.central('POST', '/api/tecnico/chat/movil/quitar',
+          cuerpo: {'n': mid}, tecnico: true);
+      return r.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // ---------------- Archivos ----------------
 
   Map<String, String> cabeceras() => esTecnico
@@ -524,7 +627,7 @@ class NervaChat {
       final s = Uri.encodeQueryComponent(sala);
       final uri = Uri.parse(esTecnico
           ? '$kNervaCentral/api/tecnico/chat/archivo?sala=$s&nombre=$q'
-          : '$kNervaCentral/api/chat/archivo?id=${await _idTaller()}&tecnico=$s&nombre=$q&idioma=${nervaIdioma()}');
+          : '$kNervaCentral/api/chat/archivo?id=${await _idTaller()}&${_dest(sala)}&nombre=$q&idioma=${nervaIdioma()}');
       final req = await c.postUrl(uri);
       cabeceras().forEach(req.headers.set);
       req.headers.contentType = ContentType.binary;
@@ -629,9 +732,13 @@ class NervaChatPage extends StatelessWidget {
         return const Center(child: CircularProgressIndicator());
       }
       var sala = c.salaAbierta.value;
-      if (!ts.any((t) => t['usuario'] == sala)) sala = ts.first['usuario'].toString();
+      final esGarantia =
+          sala.startsWith('g:') && c.garantias.any((g) => 'g:${g['vin']}' == sala);
+      if (!esGarantia && !ts.any((t) => t['usuario'] == sala)) {
+        sala = ts.first['usuario'].toString();
+      }
       return Row(children: [
-        SizedBox(width: 240, child: _LateralTaller(abierta: sala)),
+        SizedBox(width: 250, child: _LateralTaller(abierta: sala)),
         VerticalDivider(width: 1, thickness: 1, color: Colors.grey.withOpacity(0.25)),
         Expanded(child: _Conversacion(key: ValueKey('w:$sala'), sala: sala)),
       ]);
@@ -650,7 +757,7 @@ Color _colorTec(String? e) => e == 'disponible'
         ? _kAmbar
         : Colors.grey.withOpacity(0.5);
 
-/// Taller: lista de técnicos (cada uno con su conversación).
+/// Taller: los técnicos (cada uno con su conversación), las garantías (una por VIN) y, abajo, el QR del celular.
 class _LateralTaller extends StatelessWidget {
   final String abierta;
   const _LateralTaller({Key? key, required this.abierta}) : super(key: key);
@@ -658,6 +765,40 @@ class _LateralTaller extends StatelessWidget {
   @override
   Widget build(BuildContext context) {
     final c = NervaChat.i;
+    Widget fila(
+        {required String sala,
+        required Widget lead,
+        required Widget titulo,
+        required String sub}) {
+      final sl = c.sinLeerDe[sala] ?? 0;
+      return InkWell(
+        onTap: () => c.abrir(sala),
+        child: Container(
+          color: sala == abierta ? _kAzul.withOpacity(0.14) : null,
+          padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 9),
+          child: Row(children: [
+            lead,
+            const SizedBox(width: 10),
+            Expanded(
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  DefaultTextStyle.merge(
+                      style: TextStyle(
+                          fontWeight: sl > 0 ? FontWeight.w600 : FontWeight.normal),
+                      child: titulo),
+                  Text(sub,
+                      overflow: TextOverflow.ellipsis,
+                      style: const TextStyle(fontSize: 12, color: _kGris)),
+                ],
+              ),
+            ),
+            if (sl > 0) _globoN(sl).marginOnly(left: 6),
+          ]),
+        ),
+      );
+    }
+
     return Column(children: [
       SizedBox(
         height: 48,
@@ -674,43 +815,426 @@ class _LateralTaller extends StatelessWidget {
       Expanded(
         child: Obx(() {
           final ts = NervaDesk.i.tecnicosTaller.toList();
-          return ListView(
-            children: ts.map((t) {
-              final u = t['usuario'].toString();
+          final gs = c.garantias.toList();
+          c.sinLeerDe.length; // (que se redibuje con los sin leer)
+          return ListView(children: [
+            ...ts.map((t) {
               final e = t['estado']?.toString() ?? 'fuera';
-              final sl = c.sinLeerDe[u] ?? 0;
-              return InkWell(
-                onTap: () => c.abrir(u),
-                child: Container(
-                  color: u == abierta ? _kAzul.withOpacity(0.14) : null,
-                  padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 10),
-                  child: Row(children: [
-                    _punto(_colorTec(e)),
-                    const SizedBox(width: 10),
-                    Expanded(
-                      child: Column(
-                        crossAxisAlignment: CrossAxisAlignment.start,
-                        children: [
-                          Text(nervaNombreTec(t),
-                              overflow: TextOverflow.ellipsis,
-                              style: TextStyle(
-                                  fontWeight: sl > 0 ? FontWeight.w600 : FontWeight.normal)),
-                          Text(nervaEstadoTec(e),
-                              overflow: TextOverflow.ellipsis,
-                              style: const TextStyle(fontSize: 12, color: _kGris)),
-                        ],
-                      ),
-                    ),
-                    if (sl > 0) _globoN(sl).marginOnly(left: 6),
-                  ]),
+              return fila(
+                  sala: t['usuario'].toString(),
+                  lead: _punto(_colorTec(e)),
+                  titulo: Text(nervaNombreTec(t), overflow: TextOverflow.ellipsis),
+                  sub: nervaEstadoTec(e));
+            }),
+            Padding(
+              padding: const EdgeInsets.fromLTRB(14, 12, 4, 0),
+              child: Row(children: [
+                Expanded(
+                  child: Text(nt('g_titulo').toUpperCase(),
+                      style: const TextStyle(
+                          fontSize: 11, letterSpacing: 0.6, color: _kGris)),
                 ),
-              );
-            }).toList(),
-          );
+                IconButton(
+                  tooltip: nt('g_nueva'),
+                  visualDensity: VisualDensity.compact,
+                  icon: const Icon(Icons.add_circle_outline, size: 20, color: _kAzul),
+                  onPressed: () => dialogoGarantia(),
+                ),
+              ]),
+            ),
+            if (gs.isEmpty)
+              Padding(
+                padding: const EdgeInsets.fromLTRB(14, 0, 14, 8),
+                child: Column(
+                    crossAxisAlignment: CrossAxisAlignment.start,
+                    children: [
+                      Text(nt('g_ninguna'),
+                          style: const TextStyle(fontSize: 12, color: _kGris)),
+                      TextButton.icon(
+                        style: TextButton.styleFrom(padding: EdgeInsets.zero),
+                        onPressed: () => dialogoGarantia(),
+                        icon: const Icon(Icons.add, size: 16),
+                        label: Text(nt('g_nueva')),
+                      ),
+                    ]),
+              ),
+            ...gs.map((g) {
+              final t = NervaDesk.i.tecnicosTaller
+                  .firstWhereOrNull((t) => t['usuario'] == g['tecnico']);
+              return fila(
+                  sala: 'g:${g['vin']}',
+                  lead: const Icon(Icons.verified_user_outlined, size: 16, color: _kAzul),
+                  titulo: Text(g['vin']?.toString() ?? '',
+                      overflow: TextOverflow.ellipsis, style: _kEstiloVin),
+                  sub: t == null ? '' : nervaNombreTec(t));
+            }),
+          ]);
         }),
       ),
+      Divider(height: 1, color: Colors.grey.withOpacity(0.25)),
+      const _PanelCelular(),
     ]);
   }
+}
+
+/// Taller: el QR para seguir el chat en el celular (abre la misma conversación que está mirando la PC).
+/// El código sirve una vez y vence en 10 min; si un celular lo usa, avisa «vinculado».
+class _PanelCelular extends StatefulWidget {
+  const _PanelCelular({Key? key}) : super(key: key);
+
+  @override
+  State<_PanelCelular> createState() => _PanelCelularState();
+}
+
+class _PanelCelularState extends State<_PanelCelular> {
+  final NervaChat c = NervaChat.i;
+  String codigo = '';
+  bool cargando = true, error = false, listo = false;
+  int moviles = -1, intentos = 0;
+  Timer? _vence, _mirar, _reintento;
+
+  @override
+  void initState() {
+    super.initState();
+    _nuevo();
+  }
+
+  @override
+  void dispose() {
+    _vence?.cancel();
+    _mirar?.cancel();
+    _reintento?.cancel();
+    super.dispose();
+  }
+
+  Future<void> _nuevo() async {
+    _vence?.cancel();
+    _mirar?.cancel();
+    _reintento?.cancel();
+    setState(() {
+      cargando = true;
+      error = false;
+      listo = false;
+    });
+    // recién instalado: el chat se da de alta en los primeros segundos
+    if (!c.chatListo && intentos++ < 8) {
+      _reintento = Timer(const Duration(seconds: 5), () {
+        if (mounted) _nuevo();
+      });
+      return;
+    }
+    final ms = await c.celulares();
+    final cod = await c.codigoCelular();
+    if (!mounted) return;
+    setState(() {
+      cargando = false;
+      codigo = cod ?? '';
+      error = cod == null;
+      moviles = ms?.length ?? -1;
+    });
+    if (cod == null) return;
+    _vence = Timer(const Duration(minutes: 10), () {
+      _mirar?.cancel();
+      if (mounted) setState(() => codigo = '');
+    });
+    // cuando un celular usa el código, el QR ya no sirve: avisa y ofrece uno nuevo
+    _mirar = Timer.periodic(const Duration(seconds: 10), (_) async {
+      if (!c.pestanaVisible) return;
+      final l = await c.celulares();
+      if (!mounted || l == null) return;
+      if (moviles >= 0 && l.length > moviles) {
+        _mirar?.cancel();
+        _vence?.cancel();
+        setState(() {
+          listo = true;
+          codigo = '';
+        });
+      }
+      moviles = l.length;
+    });
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    Widget nuevo() => TextButton.icon(
+          onPressed: _nuevo,
+          icon: const Icon(Icons.refresh, size: 16),
+          label: Text(nt('m_nuevo')),
+        );
+    Widget cuerpo;
+    if (cargando) {
+      cuerpo = const SizedBox(
+          height: 60, child: Center(child: CircularProgressIndicator(strokeWidth: 2)));
+    } else if (listo) {
+      cuerpo = Column(children: [
+        Text(nt('m_listo'), style: const TextStyle(color: _kVerde)),
+        nuevo(),
+      ]);
+    } else if (codigo.isEmpty) {
+      cuerpo = Column(children: [
+        Text(error ? nt('m_error') : nt('m_vencido'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 12, color: _kGris)),
+        nuevo(),
+      ]);
+    } else {
+      cuerpo = Column(children: [
+        Obx(() {
+          // el celular abre la misma conversación que tiene abierta la PC
+          final s = c.salaAbierta.value;
+          final dato =
+              '$kNervaCentral/taller/#c=$codigo${s.isEmpty ? '' : '&s=${Uri.encodeComponent(s)}'}';
+          return Container(
+            color: Colors.white,
+            padding: const EdgeInsets.all(6),
+            child: QrImageView(
+                backgroundColor: Colors.white,
+                data: dato,
+                version: QrVersions.auto,
+                size: 136,
+                gapless: false),
+          );
+        }),
+        const SizedBox(height: 4),
+        SelectableText('${codigo.substring(0, 4)} ${codigo.substring(4)}',
+            style: const TextStyle(
+                fontSize: 15, letterSpacing: 2, fontWeight: FontWeight.w600)),
+        Text(nt('m_vence'),
+            textAlign: TextAlign.center,
+            style: const TextStyle(fontSize: 11, color: _kGris)),
+      ]);
+    }
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(12, 8, 12, 4),
+      child: Column(mainAxisSize: MainAxisSize.min, children: [
+        Row(children: [
+          const Icon(Icons.smartphone, size: 16, color: _kAzul),
+          const SizedBox(width: 6),
+          Expanded(child: Text(nt('m_panel'), style: const TextStyle(fontSize: 12))),
+        ]),
+        const SizedBox(height: 6),
+        cuerpo,
+        TextButton(
+          onPressed: () => dialogoCelular(tecnico: false),
+          child: Text(
+              moviles > 0 ? '${nt('m_vinculados')} ($moviles)' : nt('m_vinculados'),
+              style: const TextStyle(fontSize: 12)),
+        ),
+      ]),
+    );
+  }
+}
+
+/// Taller: abrir una garantía con el VIN del vehículo (y el técnico, si hay más de uno).
+void dialogoGarantia() {
+  final c = NervaChat.i;
+  final ctrl = TextEditingController();
+  final ts = NervaDesk.i.tecnicosTaller.toList();
+  final abierta = c.salaAbierta.value;
+  String? tec = ts.any((t) => t['usuario'] == abierta)
+      ? abierta
+      : (ts.firstWhereOrNull((t) => t['estado'] == 'disponible') ??
+              (ts.isEmpty ? null : ts.first))?['usuario']
+          ?.toString();
+  var error = '';
+  var enviando = false;
+  gFFI.dialogManager.show((setState, close, context) {
+    final vin = nervaNormVin(ctrl.text);
+    Future<void> abrir() async {
+      final v = nervaNormVin(ctrl.text);
+      if (!nervaVinValido(v)) {
+        setState(() => error = nt('g_vinMalo'));
+        return;
+      }
+      setState(() {
+        enviando = true;
+        error = '';
+      });
+      final r = await c.crearGarantia(v, tec ?? '');
+      if (r.startsWith('g:')) {
+        close();
+        abrirPestanaChat(sala: r);
+      } else {
+        setState(() {
+          enviando = false;
+          error = r == 'vin' ? nt('g_vinMalo') : nt('g_error');
+        });
+      }
+    }
+
+    return CustomAlertDialog(
+      title: Text(nt('g_nueva')),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 440, maxWidth: 440),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Text(nt('g_ayuda')),
+            const SizedBox(height: 10),
+            TextField(
+              controller: ctrl,
+              autofocus: true,
+              maxLength: 24,
+              style: _kEstiloVin.copyWith(fontSize: 18),
+              inputFormatters: [
+                TextInputFormatter.withFunction(
+                    (_, v) => v.copyWith(text: v.text.toUpperCase())),
+              ],
+              decoration: InputDecoration(
+                labelText: 'VIN',
+                counterText: '${vin.length}/17',
+                counterStyle: TextStyle(
+                    color: nervaVinValido(vin) ? _kVerde : _kGris),
+                errorText: error.isEmpty ? null : error,
+              ),
+              onChanged: (_) => setState(() => error = ''),
+              onSubmitted: (_) => abrir(),
+            ),
+            if (ts.length > 1)
+              DropdownButtonFormField<String>(
+                value: tec,
+                decoration: InputDecoration(labelText: nt('g_tecnico')),
+                items: ts
+                    .map((t) => DropdownMenuItem<String>(
+                        value: t['usuario'].toString(),
+                        child: Text(nervaNombreTec(t))))
+                    .toList(),
+                onChanged: (v) => setState(() => tec = v),
+              ),
+          ],
+        ),
+      ),
+      actions: [
+        dialogButton(nt('cancelar'), onPressed: close, isOutline: true),
+        dialogButton(nt('g_abrir'), onPressed: enviando ? null : abrir),
+      ],
+      onSubmit: abrir,
+      onCancel: close,
+    );
+  });
+}
+
+/// QR para usar el chat en el celular y los celulares ya vinculados.
+/// Taller: app web /taller/ (chat con los técnicos y garantías). Técnico: app web /equipo/ con su cuenta, sin la clave.
+void dialogoCelular({required bool tecnico}) {
+  final c = NervaChat.i;
+  var codigo = '';
+  var cargando = true;
+  var error = '';
+  var moviles = <Map<String, dynamic>>[];
+  var iniciado = false;
+  gFFI.dialogManager.show((setState, close, context) {
+    Future<void> nuevo() async {
+      setState(() {
+        cargando = true;
+        error = '';
+      });
+      final cod = tecnico ? await c.codigoCelularTecnico() : await c.codigoCelular();
+      final ms = tecnico ? await c.celularesTecnico() : await c.celulares();
+      setState(() {
+        cargando = false;
+        codigo = cod ?? '';
+        if (cod == null) error = tecnico ? nt('tc_error') : nt('m_error');
+        if (ms != null) moviles = ms;
+      });
+    }
+
+    Future<void> quitar(String mid) async {
+      if (tecnico) {
+        await c.quitarCelularTecnico(mid);
+      } else {
+        await c.quitarCelular(mid);
+      }
+      final ms = tecnico ? await c.celularesTecnico() : await c.celulares();
+      if (ms != null) setState(() => moviles = ms);
+    }
+
+    if (!iniciado) {
+      iniciado = true;
+      Future.microtask(nuevo);
+    }
+    final tenue = Theme.of(context).hintColor;
+    final web = kNervaCentral.replaceFirst(RegExp(r'^https?://'), '');
+    final app = tecnico ? 'equipo' : 'taller';
+    return CustomAlertDialog(
+      title: Text(tecnico ? nt('t_chatCelular') : nt('m_movil')),
+      contentBoxConstraints:
+          const BoxConstraints(minWidth: 480, maxWidth: 480, maxHeight: 600),
+      content: SingleChildScrollView(
+        child: Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            Text(tecnico ? nt('tc_ayuda') : nt('m_ayuda')),
+            const SizedBox(height: 14),
+            Center(
+              child: SizedBox(
+                width: 210,
+                height: 210,
+                child: cargando
+                    ? const Center(child: CircularProgressIndicator())
+                    : codigo.isEmpty
+                        ? Center(
+                            child: Text(error,
+                                textAlign: TextAlign.center,
+                                style: const TextStyle(color: Colors.red)))
+                        : Container(
+                            color: Colors.white,
+                            padding: const EdgeInsets.all(8),
+                            child: QrImageView(
+                                backgroundColor: Colors.white,
+                                data: '$kNervaCentral/$app/#c=$codigo',
+                                version: QrVersions.auto,
+                                size: 194,
+                                gapless: false),
+                          ),
+              ),
+            ),
+            if (codigo.isNotEmpty) ...[
+              const SizedBox(height: 10),
+              Center(
+                child: SelectableText(
+                    '${codigo.substring(0, 4)} ${codigo.substring(4)}',
+                    style: const TextStyle(
+                        fontSize: 22, letterSpacing: 3, fontWeight: FontWeight.w600)),
+              ),
+              Center(
+                child: Text(nt('m_vence'), style: TextStyle(fontSize: 12, color: tenue)),
+              ),
+              const SizedBox(height: 6),
+              Center(
+                child: Text(
+                    (tecnico ? nt('tc_manual') : nt('m_manual'))
+                        .replaceAll('{url}', '$web/$app'),
+                    textAlign: TextAlign.center,
+                    style: TextStyle(fontSize: 12, color: tenue)),
+              ),
+            ],
+            const SizedBox(height: 18),
+            Text(nt('m_vinculados'), style: const TextStyle(fontWeight: FontWeight.w600)),
+            const SizedBox(height: 4),
+            if (moviles.isEmpty) Text(nt('m_ninguno'), style: TextStyle(color: tenue)),
+            ...moviles.map((m) => ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  leading: const Icon(Icons.smartphone),
+                  title: Text(m['nombre']?.toString() ?? ''),
+                  subtitle: Text('${nt('m_usado')} ${nervaHaceCuanto(m['ultimo'])}'),
+                  trailing: TextButton(
+                      onPressed: () => quitar(m['n']?.toString() ?? ''),
+                      child: Text(nt('m_quitar'))),
+                )),
+          ],
+        ),
+      ),
+      actions: [
+        dialogButton(nt('m_nuevo'), onPressed: cargando ? null : nuevo, isOutline: true),
+        dialogButton(nt('t_cerrar'), onPressed: close),
+      ],
+      onCancel: close,
+    );
+  });
 }
 
 Widget _globoN(int n) => Container(
@@ -759,8 +1283,11 @@ class _Lateral extends StatelessWidget {
       Expanded(
         child: Obx(() {
           final abierta = c.salaAbierta.value;
-          final equipo = c.salas.where((s) => s['tipo'] != 'taller').toList();
+          final equipo = c.salas
+              .where((s) => s['tipo'] != 'taller' && s['tipo'] != 'garantia')
+              .toList();
           final talleres = c.salas.where((s) => s['tipo'] == 'taller').toList();
+          final garantias = c.salas.where((s) => s['tipo'] == 'garantia').toList();
           return ListView(children: [
             _seccion(nt('t_equipo')),
             ...equipo.map((s) => _item(s, abierta)),
@@ -772,6 +1299,8 @@ class _Lateral extends StatelessWidget {
                     style: const TextStyle(fontSize: 12, color: _kGris)),
               ),
             ...talleres.map((s) => _item(s, abierta)),
+            if (garantias.isNotEmpty) _seccion(nt('t_garantias')),
+            ...garantias.map((s) => _item(s, abierta)),
           ]);
         }),
       ),
@@ -790,7 +1319,7 @@ class _Lateral extends StatelessWidget {
     final sala = s['sala'].toString();
     final sl = (s['sinLeer'] as num?)?.toInt() ?? 0;
     Widget lead;
-    if (s['tipo'] == 'taller') {
+    if (s['tipo'] == 'taller' || s['tipo'] == 'garantia') {
       lead = _punto(s['enLinea'] == true ? _kVerde : Colors.grey.withOpacity(0.5));
     } else if (s['tipo'] == 'directo') {
       final t = c.tecnicos.firstWhereOrNull((t) => t['nombre'] == s['titulo']);
@@ -956,7 +1485,14 @@ class _ConversacionState extends State<_Conversacion> {
   String get sala => widget.sala;
   // técnico mirando la conversación con un taller (del lado del taller, sala = usuario del técnico)
   bool get esTaller => c.esTecnico && sala.startsWith('t:');
-  String get idTaller => esTaller ? sala.substring(2) : '';
+  // garantía: el técnico la ve como g:<ID>:<VIN>; el taller, como g:<VIN>
+  bool get esGarantiaTec => c.esTecnico && sala.startsWith('g:');
+  bool get esGarantiaTaller => !c.esTecnico && sala.startsWith('g:');
+  String get idTaller => esTaller
+      ? sala.substring(2)
+      : esGarantiaTec
+          ? sala.split(':')[1]
+          : '';
 
   @override
   void initState() {
@@ -1039,26 +1575,43 @@ class _ConversacionState extends State<_Conversacion> {
       Color? colorSub;
       final acciones = <Widget>[];
       if (!c.esTecnico) {
-        final t = NervaDesk.i.tecnicosTaller.firstWhereOrNull((t) => t['usuario'] == sala);
+        // con un técnico (sala = su usuario) o una garantía (sala = g:<VIN>, con el técnico que la atiende)
+        final g = esGarantiaTaller
+            ? c.garantias.firstWhereOrNull((g) => 'g:${g['vin']}' == sala)
+            : null;
+        final Object? u = esGarantiaTaller ? (g == null ? null : g['tecnico']) : sala;
+        final t = NervaDesk.i.tecnicosTaller.firstWhereOrNull((t) => t['usuario'] == u);
         final e = t?['estado']?.toString() ?? 'fuera';
-        titulo = t == null ? nt('chatTitulo') : nervaNombreTec(t);
-        sub = nervaEstadoTec(e);
-        colorSub = e == 'disponible'
-            ? _kVerde
-            : e == 'ocupado'
-                ? _kAmbar
-                : _kGris;
+        if (esGarantiaTaller) {
+          titulo = '${nt('g_una')} · VIN ${sala.substring(2)}';
+          sub = t == null ? '' : '${nervaNombreTec(t)} · ${nervaEstadoTec(e)}';
+        } else {
+          titulo = t == null ? nt('chatTitulo') : nervaNombreTec(t);
+          sub = nervaEstadoTec(e);
+        }
+        colorSub = t == null
+            ? null
+            : e == 'disponible'
+                ? _kVerde
+                : e == 'ocupado'
+                    ? _kAmbar
+                    : _kGris;
       } else {
         final s = _info;
         titulo = s?['titulo']?.toString() ??
             (esTaller ? 'ID ${_idBonito(idTaller)}' : sala);
-        if (esTaller) {
-          sub = 'ID ${_idBonito(idTaller)} · ${s?['enLinea'] == true ? nt('t_enLinea') : nt('t_fuera')}';
+        if (esTaller || esGarantiaTec) {
+          final linea = s?['enLinea'] == true ? nt('t_enLinea') : nt('t_fuera');
+          sub = esGarantiaTec
+              ? '${nt('t_garantia')} · ${s?['taller']?.toString() ?? 'ID ${_idBonito(idTaller)}'} · $linea'
+              : 'ID ${_idBonito(idTaller)} · $linea';
           acciones.add(ElevatedButton.icon(
             onPressed: () => connect(context, idTaller),
             icon: const Icon(Icons.desktop_windows_outlined, size: 16),
             label: Text(nt('t_conectar')),
           ));
+        }
+        if (esTaller) {
           acciones.add(PopupMenuButton<String>(
             tooltip: '',
             icon: const Icon(Icons.more_vert, size: 18),
@@ -1115,7 +1668,7 @@ class _ConversacionState extends State<_Conversacion> {
       if (ms.isEmpty) {
         String t;
         if (!c.esTecnico) {
-          t = nt('chatAyuda');
+          t = esGarantiaTaller ? nt('g_vacia') : nt('chatAyuda');
         } else if (esTaller && c.conChat[sala] == false) {
           t = nt('t_sinChat');
         } else {
@@ -1188,7 +1741,11 @@ class _ConversacionState extends State<_Conversacion> {
     // nombre del autor solo donde habla más de uno (taller: cada conversación es con un solo técnico)
     String? autor;
     if (!mio && tec && _info?['tipo'] != 'directo') {
-      autor = de == 'taller' ? (_info?['titulo']?.toString() ?? m['autor']?.toString()) : m['autor']?.toString();
+      // garantía: el título es "VIN · Taller"; del taller va solo su nombre
+      final delTaller = _info?['tipo'] == 'garantia'
+          ? (_info?['taller']?.toString() ?? m['autor']?.toString())
+          : (_info?['titulo']?.toString() ?? m['autor']?.toString());
+      autor = de == 'taller' ? delTaller : m['autor']?.toString();
     }
     final hora = DateTime.fromMillisecondsSinceEpoch((m['t'] as num).toInt());
     final verOriginal = _originales.contains(n);

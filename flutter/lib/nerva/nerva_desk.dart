@@ -386,10 +386,10 @@ const Map<String, Map<String, String>> _textos = {
     'en': 'Directory'
   },
   't_chatCelular': {
-    'es': 'Chat en el celular',
-    'it': 'Chat sul telefono',
-    'fr': 'Discussion sur le téléphone',
-    'en': 'Chat on the phone'
+    'es': 'Chat del equipo en tu celular',
+    'it': 'Chat del team sul tuo telefono',
+    'fr': 'Discussion de l’équipe sur votre téléphone',
+    'en': 'Team chat on your phone'
   },
   't_salir': {
     'es': 'Salir del modo técnico',
@@ -782,6 +782,138 @@ const Map<String, Map<String, String>> _textos = {
     'en':
         'Could not create the code. Check the internet connection and try again in a minute.'
   },
+  // ---- taller: el QR en la ventana del chat ----
+  'm_panel': {
+    'es': 'Chat en el celular: escanee este código con la cámara.',
+    'it': 'Chat sul telefono: inquadri questo codice con la fotocamera.',
+    'fr': 'Discussion sur le téléphone : scannez ce code avec l’appareil photo.',
+    'en': 'Chat on your phone: scan this code with the camera.'
+  },
+  'm_vencido': {
+    'es': 'El código venció.',
+    'it': 'Il codice è scaduto.',
+    'fr': 'Le code a expiré.',
+    'en': 'The code has expired.'
+  },
+  'm_listo': {
+    'es': 'Celular vinculado ✓',
+    'it': 'Telefono collegato ✓',
+    'fr': 'Téléphone associé ✓',
+    'en': 'Phone linked ✓'
+  },
+  // ---- taller: garantías (una por VIN; lo que se sube queda en la carpeta de ese VIN) ----
+  'g_titulo': {
+    'es': 'Garantías',
+    'it': 'Garanzie',
+    'fr': 'Garanties',
+    'en': 'Warranty'
+  },
+  'g_una': {
+    'es': 'Garantía',
+    'it': 'Garanzia',
+    'fr': 'Garantie',
+    'en': 'Warranty claim'
+  },
+  'g_nueva': {
+    'es': 'Nueva garantía',
+    'it': 'Nuova garanzia',
+    'fr': 'Nouvelle garantie',
+    'en': 'New warranty claim'
+  },
+  'g_ayuda': {
+    'es':
+        'Escriba el VIN del vehículo (17 letras y números). Se crea una carpeta con ese número, donde quedan las fotos y los videos que suba.',
+    'it':
+        'Scriva il VIN del veicolo (17 lettere e numeri). Si crea una cartella con quel numero, dove restano le foto e i video che carica.',
+    'fr':
+        'Saisissez le VIN du véhicule (17 lettres et chiffres). Un dossier à ce numéro est créé : les photos et vidéos que vous envoyez y sont enregistrées.',
+    'en':
+        'Type the VIN of the vehicle (17 letters and numbers). A folder with that number is created to keep the photos and videos you upload.'
+  },
+  'g_vinMalo': {
+    'es': 'El VIN tiene que tener 17 letras y números.',
+    'it': 'Il VIN deve avere 17 lettere e numeri.',
+    'fr': 'Le VIN doit comporter 17 lettres et chiffres.',
+    'en': 'The VIN must have 17 letters and numbers.'
+  },
+  'g_tecnico': {
+    'es': 'Técnico',
+    'it': 'Tecnico',
+    'fr': 'Technicien',
+    'en': 'Technician'
+  },
+  'g_abrir': {
+    'es': 'Abrir garantía',
+    'it': 'Apri garanzia',
+    'fr': 'Ouvrir la garantie',
+    'en': 'Open warranty claim'
+  },
+  'g_ninguna': {
+    'es':
+        'Abra una garantía con el VIN del vehículo: las fotos y los videos quedan guardados en su carpeta.',
+    'it':
+        'Apra una garanzia con il VIN del veicolo: le foto e i video restano salvati nella sua cartella.',
+    'fr':
+        'Ouvrez une garantie avec le VIN du véhicule : les photos et vidéos sont enregistrées dans son dossier.',
+    'en':
+        'Open a warranty claim with the vehicle VIN: photos and videos are saved in its folder.'
+  },
+  'g_vacia': {
+    'es':
+        'Suba las fotos y los videos de esta garantía con el clip o arrastrándolos acá. Quedan guardados en la carpeta del VIN.',
+    'it':
+        'Carichi le foto e i video di questa garanzia con la graffetta o trascinandoli qui. Restano salvati nella cartella del VIN.',
+    'fr':
+        'Envoyez les photos et vidéos de cette garantie avec le trombone ou en les glissant ici. Elles sont enregistrées dans le dossier du VIN.',
+    'en':
+        'Upload the photos and videos for this warranty claim with the paper clip or by dragging them here. They are saved in the VIN folder.'
+  },
+  'g_error': {
+    'es': 'No se pudo abrir la garantía. Pruebe de nuevo.',
+    'it': 'Impossibile aprire la garanzia. Riprovi.',
+    'fr': 'Impossible d’ouvrir la garantie. Réessayez.',
+    'en': 'Could not open the warranty claim. Try again.'
+  },
+  // ---- técnico: garantías y su celular (QR de /equipo/, sin escribir la clave) ----
+  't_garantias': {
+    'es': 'Garantías',
+    'it': 'Garanzie',
+    'fr': 'Garanties',
+    'en': 'Warranty'
+  },
+  't_garantia': {
+    'es': 'Garantía',
+    'it': 'Garanzia',
+    'fr': 'Garantie',
+    'en': 'Warranty claim'
+  },
+  'tc_ayuda': {
+    'es':
+        'Escaneá este código con la cámara de tu celular: se abre el chat del equipo con tu cuenta, sin escribir la clave. Para tenerlo como app, en el navegador elegí «Agregar a pantalla de inicio».',
+    'it':
+        'Inquadra questo codice con la fotocamera del telefono: si apre la chat del team con il tuo account, senza scrivere la chiave. Per averla come app, nel browser scegli «Aggiungi a schermata Home».',
+    'fr':
+        'Scannez ce code avec l’appareil photo du téléphone : la discussion de l’équipe s’ouvre avec votre compte, sans saisir la clé. Pour l’avoir comme une application, choisissez « Ajouter à l’écran d’accueil » dans le navigateur.',
+    'en':
+        'Scan this code with your phone camera: the team chat opens with your account, without typing the key. To keep it as an app, choose “Add to Home screen” in the browser.'
+  },
+  'tc_manual': {
+    'es': 'Sin cámara: abrí {url} en el celular y entrá con tu clave.',
+    'it': 'Senza fotocamera: apri {url} sul telefono ed entra con la tua chiave.',
+    'fr':
+        'Sans appareil photo : ouvrez {url} sur le téléphone et entrez avec votre clé.',
+    'en': 'No camera: open {url} on the phone and sign in with your key.'
+  },
+  'tc_error': {
+    'es':
+        'No se pudo generar el código. Revisá la conexión y probá de nuevo en un minuto.',
+    'it':
+        'Impossibile generare il codice. Controlla la connessione e riprova tra un minuto.',
+    'fr':
+        'Impossible de générer le code. Vérifiez la connexion et réessayez dans une minute.',
+    'en':
+        'Could not create the code. Check the connection and try again in a minute.'
+  },
 };
 
 /// Texto de la interfaz en el idioma de esta PC.
@@ -826,6 +958,8 @@ class NervaDesk {
   final agenda = <String, Map<String, dynamic>>{}.obs;
   final vistos = <String, int>{}.obs;
   final pendientes = 0.obs;
+  // los demás técnicos con su estado [{usuario, nombre, pais, estado}] (tarjeta del técnico)
+  final equipoTec = <Map<String, dynamic>>[].obs;
 
   final Map<String, int> _pedidoN = {};
   String _miId = '';
@@ -1041,7 +1175,13 @@ class NervaDesk {
         estado.value = 'sincentral';
         return;
       }
-      estado.value = _json(r)['estado']?.toString() ?? 'fuera';
+      final j = _json(r);
+      estado.value = j['estado']?.toString() ?? 'fuera';
+      final eq = j['equipo'];
+      if (eq is List) {
+        final l = eq.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
+        if (jsonEncode(l) != jsonEncode(equipoTec.toList())) equipoTec.assignAll(l);
+      }
       await cargarPedidos();
     } catch (_) {
       estado.value = 'sincentral';
