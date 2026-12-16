@@ -82,6 +82,8 @@ const TextStyle _kEstiloVin =
 
 /// Abre (o muestra) la pestaña Chat. enfocar=false: la agrega sin dejar de mostrar la pestaña actual.
 void abrirPestanaChat({bool enfocar = true, String? sala}) {
+  // taller sin autorizar: no tiene chat
+  if (!NervaDesk.i.esTecnico.value && NervaDesk.i.autorizado.value != true) return;
   try {
     final tc = Get.find<DesktopTabController>();
     final antes = tc.state.value.selected;
@@ -206,7 +208,9 @@ class NervaChat {
         if (_tic % 3 == 1) await _cargarSalas();
         final s = salaAbierta.value;
         if (s.isNotEmpty && pestanaVisible) await cargarSala(s);
-      } else if (await _alFrente() ? _tic % 2 == 0 : _tic % 4 == 1) {
+      } else if (n.autorizado.value == true &&
+          (await _alFrente() ? _tic % 2 == 0 : _tic % 4 == 1)) {
+        // (solo si el equipo está autorizado: si no, la central no le contesta)
         // cada 6 s con el chat a la vista, cada 12 s si no (la central limita 1500 consultas por hora e IP)
         await _cicloTaller();
       }
@@ -717,6 +721,16 @@ class NervaChatPage extends StatelessWidget {
                 : _Conversacion(key: ValueKey(sala), sala: sala),
           ),
         ]);
+      }
+      // taller al que le quitaron la autorización con la pestaña abierta
+      if (NervaDesk.i.autorizado.value == false) {
+        return Center(
+          child: Padding(
+            padding: const EdgeInsets.all(32),
+            child: Text('${nt('p_titulo')}\n\n${nt('p_texto')} ${NervaDesk.i.miIdTexto.value}',
+                textAlign: TextAlign.center),
+          ),
+        );
       }
       if (!c.habilitado.value) {
         return Center(

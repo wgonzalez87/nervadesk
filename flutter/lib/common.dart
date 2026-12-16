@@ -30,6 +30,7 @@ import 'package:window_size/window_size.dart' as window_size;
 
 import '../consts.dart';
 import 'common/widgets/overlay.dart';
+import 'nerva/nerva_desk.dart' as nerva; // NERVA DESK
 import 'mobile/pages/file_manager_page.dart';
 import 'mobile/pages/remote_page.dart';
 import 'mobile/pages/view_camera_page.dart';
@@ -2619,6 +2620,11 @@ connect(BuildContext context, String id,
     bool? isSharedPassword,
     String loginMethod = ''}) async {
   if (id == '') return;
+  // NERVA DESK: conectarse a otro equipo es solo para los técnicos (los talleres reciben, no se conectan)
+  if (!nerva.nervaPuedeConectar()) {
+    showToast(nerva.nt('s_soloTecnicos'));
+    return;
+  }
   if (!isDesktop || desktopType == DesktopType.main) {
     try {
       if (Get.isRegistered<IDTextEditingController>()) {

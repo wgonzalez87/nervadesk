@@ -236,6 +236,7 @@ class _NervaPanelState extends State<NervaPanel> {
   Widget _taller(BuildContext context, Color? tenue) {
     final e = n.estado.value;
     final ts = n.tecnicosTaller.toList();
+    if (n.autorizado.value == false) return _pendiente(tenue);
     return Column(
       crossAxisAlignment: CrossAxisAlignment.start,
       mainAxisSize: MainAxisSize.min,
@@ -248,6 +249,38 @@ class _NervaPanelState extends State<NervaPanel> {
         // sin la lista (consultando o sin conexión): solo el estado general
         if (ts.isEmpty) _lineaEstado(nt(e), _colorEstado(e)),
         ...ts.map((t) => _filaTecnico(t, tenue)),
+      ],
+    );
+  }
+
+  /// Taller sin autorizar: solo su ID para pasárselo a Nerva (y el acceso técnico, y el aviso de versión nueva).
+  Widget _pendiente(Color? tenue) {
+    final id = n.miIdTexto.value;
+    return Column(
+      crossAxisAlignment: CrossAxisAlignment.start,
+      mainAxisSize: MainAxisSize.min,
+      children: [
+        _encabezado(nt('titulo'), tenue, [
+          PopupMenuItem(value: 'tecnico', child: Text(nt('t_acceso'))),
+        ]),
+        _avisoActualizacion(tenue),
+        Row(children: [
+          const Icon(Icons.lock_clock_outlined, size: 16, color: _kAmbar),
+          const SizedBox(width: 6),
+          Expanded(
+            child: Text(nt('p_titulo'),
+                style: const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+          ),
+        ]).marginOnly(top: 4),
+        Text(nt('p_texto'), style: TextStyle(fontSize: 12, color: tenue))
+            .marginOnly(top: 6),
+        if (id.isNotEmpty)
+          SelectableText(_idBonito(id),
+                  style: const TextStyle(
+                      fontSize: 20, fontWeight: FontWeight.w600, letterSpacing: 1))
+              .marginOnly(top: 6),
+        Text(nt('p_auto'), style: TextStyle(fontSize: 12, color: tenue))
+            .marginOnly(top: 6, bottom: 8),
       ],
     );
   }
@@ -413,6 +446,25 @@ class _NervaPanelState extends State<NervaPanel> {
                 ]).marginOnly(left: 1, bottom: 6);
               }).toList(),
             )),
+        // equipos nuevos que esperan que un técnico los autorice
+        Obx(() {
+          final ep = n.equiposPendientes.value;
+          if (ep <= 0) return const SizedBox.shrink();
+          return InkWell(
+            onTap: _dialogoAgenda,
+            child: Row(children: [
+              const Icon(Icons.lock_clock_outlined, size: 14, color: _kAmbar),
+              const SizedBox(width: 6),
+              Expanded(
+                child: Text(nt('t_pendientesN').replaceAll('{n}', '$ep'),
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(fontSize: 12, color: _kAmbar)),
+              ),
+              Text(nt('t_revisar'),
+                  style: const TextStyle(fontSize: 12, color: _kAzul)),
+            ]).marginOnly(bottom: 8),
+          );
+        }),
         Row(children: [
           opcion('disponible', nt('t_disponible')),
           const SizedBox(width: 6),
@@ -609,31 +661,71 @@ class _NervaPanelState extends State<NervaPanel> {
     );
   }
 
+  /// Equipos: los pendientes de autorización, los autorizados (= la agenda: nombre del taller) y los rechazados.
   void _dialogoAgenda() {
     n.cargarAgenda();
     gFFI.dialogManager.show((setState, close, context) {
+      Widget titulo(String t, {Color? color}) => Text(t,
+              style: TextStyle(fontWeight: FontWeight.w600, color: color))
+          .marginOnly(top: 4, bottom: 4);
       return CustomAlertDialog(
         title: Text(nt('t_agenda')),
         contentBoxConstraints:
-            const BoxConstraints(minWidth: 560, maxWidth: 560, maxHeight: 460),
+            const BoxConstraints(minWidth: 600, maxWidth: 600, maxHeight: 520),
         content: Obx(() {
           final filas = n.agenda.entries.toList()
             ..sort((a, b) => (a.value['nombre'] ?? '')
                 .toString()
                 .toLowerCase()
                 .compareTo((b.value['nombre'] ?? '').toString().toLowerCase()));
-          // equipos que consultaron la central en los últimos 30 días y todavía no tienen nombre
+          // equipos que consultaron la central en los últimos 30 días y todavía no están autorizados ni rechazados
           final limite = DateTime.now()
               .subtract(const Duration(days: 30))
               .millisecondsSinceEpoch;
           final nuevos = n.vistos.entries
-              .where((v) => !n.agenda.containsKey(v.key) && v.value > limite)
+              .where((v) =>
+                  !n.agenda.containsKey(v.key) &&
+                  !n.rechazados.containsKey(v.key) &&
+                  v.value > limite)
               .toList()
             ..sort((a, b) => b.value - a.value);
+          final rechazados = n.rechazados.keys
+              .where((k) => !n.agenda.containsKey(k))
+              .toList();
           return SingleChildScrollView(
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
+                if (nuevos.isNotEmpty) ...[
+                  titulo(nt('t_equiposSinAgendar'), color: _kAmbar),
+                  Text(nt('t_ayudaPend'),
+                          style: const TextStyle(fontSize: 12, color: _kGris))
+                      .marginOnly(bottom: 4),
+                  ...nuevos.map((v) => ListTile(
+                        dense: true,
+                        contentPadding: EdgeInsets.zero,
+                        leading: const Icon(Icons.lock_clock_outlined,
+                            color: _kAmbar, size: 20),
+                        title: Text('ID ${_idBonito(v.key)}'),
+                        subtitle: Text('${nt('t_visto')} ${_haceCuanto(v.value)}'),
+                        trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                          TextButton(
+                              onPressed: () {
+                                close();
+                                connect(context, v.key);
+                              },
+                              child: Text(nt('t_conectar'))),
+                          TextButton(
+                              onPressed: () => n.rechazar(v.key),
+                              child: Text(nt('t_rechazar'))),
+                          ElevatedButton(
+                              onPressed: () => _dialogoTaller(id: v.key),
+                              child: Text(nt('t_agendar'))),
+                        ]),
+                      )),
+                  const Divider(),
+                ],
+                titulo(nt('t_autorizados')),
                 if (filas.isEmpty)
                   Text(nt('t_sinTalleres')).marginOnly(bottom: 8),
                 ...filas.map((f) {
@@ -663,21 +755,24 @@ class _NervaPanelState extends State<NervaPanel> {
                               pais: v['pais']?.toString() ?? '',
                               idioma: v['idioma']?.toString()),
                           child: Text(nt('t_editar'))),
+                      TextButton(
+                          onPressed: () => _confirmarQuitar(
+                              f.key, v['nombre']?.toString() ?? ''),
+                          child: Text(nt('t_quitarAut'),
+                              style: const TextStyle(color: _kRojo))),
                     ]),
                   );
                 }),
-                if (nuevos.isNotEmpty) ...[
+                if (rechazados.isNotEmpty) ...[
                   const Divider(),
-                  Text(nt('t_equiposSinAgendar'),
-                          style: const TextStyle(fontWeight: FontWeight.w600))
-                      .marginOnly(top: 4, bottom: 4),
-                  ...nuevos.map((v) => ListTile(
+                  titulo(nt('t_rechazados'), color: _kGris),
+                  ...rechazados.map((id) => ListTile(
                         dense: true,
                         contentPadding: EdgeInsets.zero,
-                        title: Text('ID ${_idBonito(v.key)}'),
-                        subtitle: Text('${nt('t_visto')} ${_haceCuanto(v.value)}'),
+                        title: Text('ID ${_idBonito(id)}',
+                            style: const TextStyle(color: _kGris)),
                         trailing: TextButton(
-                            onPressed: () => _dialogoTaller(id: v.key),
+                            onPressed: () => _dialogoTaller(id: id),
                             child: Text(nt('t_agendar'))),
                       )),
                 ],
@@ -690,6 +785,28 @@ class _NervaPanelState extends State<NervaPanel> {
               onPressed: () => _dialogoTaller(), isOutline: true),
           dialogButton(nt('t_cerrar'), onPressed: close),
         ],
+        onCancel: close,
+      );
+    });
+  }
+
+  /// Quitarle la autorización a un taller (sale de la agenda: queda bloqueado al instante).
+  void _confirmarQuitar(String id, String nombre) {
+    gFFI.dialogManager.show((setState, close, context) {
+      Future<void> quitar() async {
+        close();
+        await n.agendar(id, '', '', null);
+      }
+
+      return CustomAlertDialog(
+        title: Text(nt('t_quitarAut')),
+        content: Text(nt('t_confQuitar').replaceAll(
+            '{n}', nombre.isEmpty ? 'ID ${_idBonito(id)}' : nombre)),
+        actions: [
+          dialogButton(nt('cancelar'), onPressed: close, isOutline: true),
+          dialogButton(nt('t_quitarAut'), onPressed: quitar),
+        ],
+        onSubmit: quitar,
         onCancel: close,
       );
     });
@@ -774,6 +891,74 @@ class _NervaPanelState extends State<NervaPanel> {
           dialogButton(nt('t_guardar'), onPressed: guardar),
         ],
         onCancel: close,
+      );
+    });
+  }
+}
+
+/// Panel derecho de la ventana principal para los talleres (en lugar del cuadro para conectarse a otro equipo, que es
+/// solo para técnicos): cómo pedir asistencia o, sin autorizar, el aviso con su ID.
+class NervaInicioTaller extends StatelessWidget {
+  const NervaInicioTaller({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final n = NervaDesk.i;
+    final tenue = Theme.of(context).textTheme.titleLarge?.color?.withOpacity(0.6);
+    Widget paso(int i, String texto) => Row(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: [
+            Container(
+              width: 24,
+              height: 24,
+              alignment: Alignment.center,
+              decoration: BoxDecoration(
+                  border: Border.all(color: _kAzul), shape: BoxShape.circle),
+              child: Text('$i', style: const TextStyle(color: _kAzul, fontSize: 12)),
+            ),
+            const SizedBox(width: 12),
+            Expanded(child: Text(texto, style: const TextStyle(fontSize: 15)).marginOnly(top: 2)),
+          ],
+        ).marginOnly(bottom: 16);
+    return Obx(() {
+      final pendiente = n.autorizado.value == false;
+      final id = n.miIdTexto.value;
+      return Padding(
+        padding: const EdgeInsets.fromLTRB(48, 56, 48, 24),
+        child: ConstrainedBox(
+          constraints: const BoxConstraints(maxWidth: 520),
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: pendiente
+                ? [
+                    const Icon(Icons.lock_clock_outlined, size: 40, color: _kAmbar),
+                    const SizedBox(height: 16),
+                    Text(nt('p_titulo'),
+                        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 12),
+                    Text(nt('p_texto'), style: TextStyle(fontSize: 15, color: tenue)),
+                    const SizedBox(height: 12),
+                    if (id.isNotEmpty)
+                      SelectableText(_idBonito(id),
+                          style: const TextStyle(
+                              fontSize: 32, fontWeight: FontWeight.w600, letterSpacing: 2)),
+                    const SizedBox(height: 12),
+                    Text(nt('p_auto'), style: TextStyle(fontSize: 14, color: tenue)),
+                  ]
+                : [
+                    Text(nt('w_titulo'),
+                        style: const TextStyle(fontSize: 22, fontWeight: FontWeight.w600)),
+                    const SizedBox(height: 24),
+                    paso(1, nt('w_paso1')
+                        .replaceAll('{t}', nt('titulo'))
+                        .replaceAll('{s}', nt('solicitar'))),
+                    paso(2, nt('w_paso2')),
+                    paso(3, nt('w_paso3')
+                        .replaceAll('{t}', nt('titulo'))
+                        .replaceAll('{m}', nt('m_movil'))),
+                  ],
+          ),
+        ),
       );
     });
   }

@@ -1,6 +1,8 @@
 // NERVA DESK: soporte remoto para los talleres Nerva, contra la central propia (desk.devwdg.com).
 // - Taller: ve a cada técnico (nombre, país y estado) y le pide asistencia al que elige.
-// - Técnico (con su clave cargada): estado Disponible/Ocupado, SUS pedidos y la agenda de talleres.
+// - Técnico (con su clave cargada): estado Disponible/Ocupado, SUS pedidos y los equipos (agenda de talleres).
+// - Autorización: un taller solo usa el servicio si un técnico lo autorizó (lo agendó con su nombre). Mientras no,
+//   ve «Equipo pendiente de autorización» con su ID. Conectarse a otro equipo es solo para técnicos (connect()).
 // - Chat de la sesión: cada lado traduce lo que RECIBE al idioma de su Windows (es/it/fr/en), vía la central.
 // - Chat sin conexión (taller ↔ soporte y equipo de técnicos): nerva_chat.dart.
 // - Actualizaciones con el botón Actualizar del panel: nerva_update.dart.
@@ -374,16 +376,16 @@ const Map<String, Map<String, String>> _textos = {
     'en': 'online'
   },
   't_agenda': {
-    'es': 'Agenda de talleres',
-    'it': 'Rubrica officine',
-    'fr': 'Carnet des ateliers',
-    'en': 'Workshop directory'
+    'es': 'Equipos',
+    'it': 'Dispositivi',
+    'fr': 'Appareils',
+    'en': 'Devices'
   },
   't_agendaBoton': {
-    'es': 'Agenda',
-    'it': 'Rubrica',
-    'fr': 'Carnet',
-    'en': 'Directory'
+    'es': 'Equipos',
+    'it': 'Dispositivi',
+    'fr': 'Appareils',
+    'en': 'Devices'
   },
   't_chatCelular': {
     'es': 'Chat del equipo en tu celular',
@@ -417,16 +419,16 @@ const Map<String, Map<String, String>> _textos = {
   },
   't_cerrar': {'es': 'Cerrar', 'it': 'Chiudi', 'fr': 'Fermer', 'en': 'Close'},
   't_sinAgendar': {
-    'es': 'Sin agendar',
-    'it': 'Non in rubrica',
-    'fr': 'Hors carnet',
-    'en': 'Not in directory'
+    'es': 'Sin autorizar',
+    'it': 'Non autorizzato',
+    'fr': 'Non autorisé',
+    'en': 'Not authorized'
   },
   't_agendar': {
-    'es': 'Agendar',
-    'it': 'Aggiungi',
-    'fr': 'Ajouter',
-    'en': 'Add'
+    'es': 'Autorizar',
+    'it': 'Autorizza',
+    'fr': 'Autoriser',
+    'en': 'Authorize'
   },
   't_marcarAtendido': {
     'es': 'Marcar atendido',
@@ -479,10 +481,10 @@ const Map<String, Map<String, String>> _textos = {
     'en': '{n} d ago'
   },
   't_sinTalleres': {
-    'es': 'Todavía no hay talleres agendados.',
-    'it': 'Nessuna officina in rubrica.',
-    'fr': 'Aucun atelier dans le carnet.',
-    'en': 'No workshops in the directory yet.'
+    'es': 'Todavía no hay equipos autorizados.',
+    'it': 'Nessun computer autorizzato.',
+    'fr': 'Aucun ordinateur autorisé pour l’instant.',
+    'en': 'No authorized computers yet.'
   },
   't_editar': {
     'es': 'Editar',
@@ -491,17 +493,17 @@ const Map<String, Map<String, String>> _textos = {
     'en': 'Edit'
   },
   't_equiposSinAgendar': {
-    'es': 'Equipos con NervaDesk sin agendar',
-    'it': 'Computer con NervaDesk non in rubrica',
-    'fr': 'Ordinateurs avec NervaDesk hors carnet',
-    'en': 'Computers with NervaDesk not in the directory'
+    'es': 'Pendientes de autorización',
+    'it': 'In attesa di autorizzazione',
+    'fr': 'En attente d’autorisation',
+    'en': 'Pending authorization'
   },
   't_visto': {'es': 'Visto', 'it': 'Visto', 'fr': 'Vu', 'en': 'Seen'},
   't_agregar': {
-    'es': 'Agregar',
-    'it': 'Aggiungi',
-    'fr': 'Ajouter',
-    'en': 'Add'
+    'es': 'Autorizar un ID',
+    'it': 'Autorizza un ID',
+    'fr': 'Autoriser un ID',
+    'en': 'Authorize an ID'
   },
   't_idMal': {
     'es': 'El ID tiene que ser el número que muestra NervaDesk',
@@ -914,6 +916,103 @@ const Map<String, Map<String, String>> _textos = {
     'en':
         'Could not create the code. Check the connection and try again in a minute.'
   },
+  // ---- versión 16: autorización de equipos ----
+  'p_titulo': {
+    'es': 'Equipo pendiente de autorización',
+    'it': 'Computer in attesa di autorizzazione',
+    'fr': 'Ordinateur en attente d’autorisation',
+    'en': 'Computer pending authorization'
+  },
+  'p_texto': {
+    'es': 'Para usar la asistencia de Nerva, este equipo tiene que estar autorizado. Comuníquese con Nerva e indique este ID:',
+    'it': 'Per usare l’assistenza Nerva, questo computer deve essere autorizzato. Contatti Nerva e indichi questo ID:',
+    'fr': 'Pour utiliser l’assistance Nerva, cet ordinateur doit être autorisé. Contactez Nerva et indiquez cet ID :',
+    'en': 'To use Nerva support, this computer must be authorized. Contact Nerva and give them this ID:'
+  },
+  'p_auto': {
+    'es': 'Se habilita solo apenas lo autoricen.',
+    'it': 'Si abilita da solo appena viene autorizzato.',
+    'fr': 'Il s’active tout seul dès qu’il est autorisé.',
+    'en': 'It turns on by itself as soon as it is authorized.'
+  },
+  'w_titulo': {
+    'es': 'Asistencia remota Nerva',
+    'it': 'Assistenza remota Nerva',
+    'fr': 'Assistance à distance Nerva',
+    'en': 'Nerva remote support'
+  },
+  'w_paso1': {
+    'es': 'Elija un técnico en «{t}» y toque «{s}».',
+    'it': 'Scelga un tecnico in «{t}» e tocchi «{s}».',
+    'fr': 'Choisissez un technicien dans « {t} » et touchez « {s} ».',
+    'en': 'Pick a technician in “{t}” and tap “{s}”.'
+  },
+  'w_paso2': {
+    'es': 'Para escribirle o mandarle fotos, toque el globito al lado de su nombre.',
+    'it': 'Per scrivergli o inviargli foto, tocchi il fumetto accanto al suo nome.',
+    'fr': 'Pour lui écrire ou lui envoyer des photos, touchez la bulle à côté de son nom.',
+    'en': 'To write to them or send photos, tap the bubble next to their name.'
+  },
+  'w_paso3': {
+    'es': 'Para usar el chat desde el celular: menú ⋮ de «{t}» → «{m}».',
+    'it': 'Per usare la chat dal telefono: menu ⋮ di «{t}» → «{m}».',
+    'fr': 'Pour utiliser la discussion depuis le téléphone : menu ⋮ de « {t} » → « {m} ».',
+    'en': 'To use the chat on your phone: ⋮ menu of “{t}” → “{m}”.'
+  },
+  's_soloTecnicos': {
+    'es': 'Conectarse a otro equipo es solo para los técnicos de Nerva.',
+    'it': 'Collegarsi a un altro computer è riservato ai tecnici Nerva.',
+    'fr': 'Se connecter à un autre ordinateur est réservé aux techniciens Nerva.',
+    'en': 'Connecting to another computer is only for Nerva technicians.'
+  },
+  't_autorizados': {
+    'es': 'Autorizados',
+    'it': 'Autorizzati',
+    'fr': 'Autorisés',
+    'en': 'Authorized'
+  },
+  't_rechazar': {
+    'es': 'Rechazar',
+    'it': 'Rifiuta',
+    'fr': 'Refuser',
+    'en': 'Reject'
+  },
+  't_rechazados': {
+    'es': 'Rechazados',
+    'it': 'Rifiutati',
+    'fr': 'Refusés',
+    'en': 'Rejected'
+  },
+  't_quitarAut': {
+    'es': 'Quitar',
+    'it': 'Rimuovi',
+    'fr': 'Retirer',
+    'en': 'Remove'
+  },
+  't_confQuitar': {
+    'es': '¿Quitarle la autorización a {n}? Deja de poder pedir asistencia y chatear al instante (vos te podés seguir conectando).',
+    'it': 'Togliere l’autorizzazione a {n}? Non potrà più richiedere assistenza né chattare (tu puoi ancora collegarti).',
+    'fr': 'Retirer l’autorisation à {n} ? Il ne pourra plus demander d’assistance ni discuter (vous pouvez toujours vous connecter).',
+    'en': 'Remove the authorization from {n}? It can no longer request assistance or chat (you can still connect to it).'
+  },
+  't_pendientesN': {
+    'es': 'Equipos pendientes de autorización: {n}',
+    'it': 'Computer in attesa di autorizzazione: {n}',
+    'fr': 'Ordinateurs en attente d’autorisation : {n}',
+    'en': 'Computers pending authorization: {n}'
+  },
+  't_revisar': {
+    'es': 'Revisar',
+    'it': 'Vedi',
+    'fr': 'Voir',
+    'en': 'Review'
+  },
+  't_ayudaPend': {
+    'es': 'Autorizalo con el nombre del taller para que pueda pedir asistencia y chatear. Igual te podés conectar antes, para ayudar con la instalación.',
+    'it': 'Autorizzalo con il nome dell’officina perché possa richiedere assistenza e chattare. Puoi comunque collegarti prima, per aiutare con l’installazione.',
+    'fr': 'Autorisez-le avec le nom de l’atelier pour qu’il puisse demander de l’assistance et discuter. Vous pouvez quand même vous connecter avant, pour aider à l’installation.',
+    'en': 'Authorize it with the workshop name so it can request assistance and chat. You can still connect before that, to help with the installation.'
+  },
 };
 
 /// Texto de la interfaz en el idioma de esta PC.
@@ -924,6 +1023,16 @@ String nt(String clave) {
 }
 
 /// "Nombre · País" de un técnico, como lo ve el taller.
+/// Conectarse a otro equipo es solo para los técnicos (los que tienen su clave cargada en esta PC).
+/// Se lee de la configuración (no de NervaDesk.i): connect() también corre en las otras ventanas del programa.
+bool nervaPuedeConectar() {
+  try {
+    return bind.mainGetLocalOption(key: kNervaOptTecnico).isNotEmpty;
+  } catch (_) {
+    return true;
+  }
+}
+
 String nervaNombreTec(Map t) {
   final nombre = (t['nombre'] ?? t['usuario'] ?? '').toString();
   final pais = (t['pais'] ?? '').toString();
@@ -950,6 +1059,9 @@ class NervaDesk {
   final pedidoDe = <String, String>{}.obs;
   final errorDe = <String, String>{}.obs;
   final enviandoA = ''.obs; // usuario al que se está enviando el pedido
+  // Taller: si la central lo autorizó (null = todavía no se sabe). Sin autorizar no ve a los técnicos ni chatea.
+  final autorizado = RxnBool();
+  final miIdTexto = ''.obs; // su ID (para mostrarlo mientras espera la autorización)
 
   // Técnico
   final esTecnico = false.obs;
@@ -957,6 +1069,8 @@ class NervaDesk {
   final pedidos = <Map<String, dynamic>>[].obs;
   final agenda = <String, Map<String, dynamic>>{}.obs;
   final vistos = <String, int>{}.obs;
+  final rechazados = <String, Map<String, dynamic>>{}.obs;
+  final equiposPendientes = 0.obs; // equipos que esperan autorización
   final pendientes = 0.obs;
   // los demás técnicos con su estado [{usuario, nombre, pais, estado}] (tarjeta del técnico)
   final equipoTec = <Map<String, dynamic>>[].obs;
@@ -1076,11 +1190,13 @@ class NervaDesk {
   Future<void> _consultarEstado() async {
     try {
       final id = await _id();
+      if (id.isNotEmpty) miIdTexto.value = id;
       final r =
           await _req('GET', '/api/estado?id=${Uri.encodeQueryComponent(id)}');
       if (r.statusCode == 200) {
         final j = _json(r);
         estado.value = j['estado']?.toString() ?? 'fuera';
+        autorizado.value = j['autorizado'] != false;
         ponerTecnicos(j['tecnicos']);
       } else {
         estado.value = 'sincentral';
@@ -1182,6 +1298,8 @@ class NervaDesk {
         final l = eq.whereType<Map>().map((e) => Map<String, dynamic>.from(e)).toList();
         if (jsonEncode(l) != jsonEncode(equipoTec.toList())) equipoTec.assignAll(l);
       }
+      final ep = j['equiposPendientes'];
+      if (ep is num) equiposPendientes.value = ep.toInt();
       await cargarPedidos();
     } catch (_) {
       estado.value = 'sincentral';
@@ -1244,7 +1362,34 @@ class NervaDesk {
       final v = (j['vistos'] as Map?) ?? {};
       vistos.assignAll(
           v.map((k, t) => MapEntry(k.toString(), (t as num).toInt())));
+      final rc = (j['rechazados'] as Map?) ?? {};
+      rechazados.assignAll(rc.map((k, x) => MapEntry(
+          k.toString(), x is Map ? Map<String, dynamic>.from(x) : <String, dynamic>{})));
+      // los pendientes (vistos en 30 días, sin autorizar ni rechazar), como los cuenta la central
+      final limite = DateTime.now()
+          .subtract(const Duration(days: 30))
+          .millisecondsSinceEpoch;
+      equiposPendientes.value = vistos.entries
+          .where((e) =>
+              !agenda.containsKey(e.key) &&
+              !rechazados.containsKey(e.key) &&
+              e.value > limite)
+          .length;
     } catch (_) {}
+  }
+
+  /// Rechaza un equipo pendiente (deja de avisar y de figurar como pendiente) o, con deshacer, lo vuelve a pendiente.
+  Future<bool> rechazar(String id, {bool deshacer = false}) async {
+    try {
+      final r = await _req('POST', '/api/tecnico/rechazar',
+          cuerpo: {'id': id.replaceAll(' ', ''), 'deshacer': deshacer},
+          tecnico: true);
+      if (r.statusCode == 200) {
+        await cargarAgenda();
+        return true;
+      }
+    } catch (_) {}
+    return false;
   }
 
   /// Agenda (o borra, con nombre vacío) un taller por su ID.

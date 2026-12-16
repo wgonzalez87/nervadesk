@@ -25,6 +25,7 @@ import 'package:window_manager/window_manager.dart';
 import 'package:window_size/window_size.dart' as window_size;
 import '../widgets/button.dart';
 import '../../nerva/nerva_panel.dart';
+import '../../nerva/nerva_desk.dart';
 
 class DesktopHomePage extends StatefulWidget {
   const DesktopHomePage({Key? key}) : super(key: key);
@@ -181,9 +182,12 @@ class _DesktopHomePageState extends State<DesktopHomePage>
   }
 
   buildRightPane(BuildContext context) {
+    // NERVA DESK: el cuadro para conectarse a otro equipo es solo para los técnicos; el taller ve cómo pedir asistencia
     return Container(
       color: Theme.of(context).scaffoldBackgroundColor,
-      child: ConnectionPage(),
+      child: Obx(() => NervaDesk.i.esTecnico.value
+          ? ConnectionPage()
+          : const NervaInicioTaller()),
     );
   }
 
