@@ -4,6 +4,7 @@
 // Los dos: aviso de versión nueva con el botón Actualizar (nerva_update.dart) y el número de versión en el menú ⋮.
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
+import 'package:qr_flutter/qr_flutter.dart';
 import 'package:url_launcher/url_launcher.dart';
 
 import '../common.dart';
@@ -250,6 +251,7 @@ class _NervaPanelState extends State<NervaPanel> {
       mainAxisSize: MainAxisSize.min,
       children: [
         _encabezado(nt('titulo'), tenue, [
+          PopupMenuItem(value: 'movil', child: Text(nt('m_movil'))),
           PopupMenuItem(value: 'tecnico', child: Text(nt('t_acceso'))),
         ]),
         _avisoActualizacion(tenue),
@@ -440,12 +442,133 @@ class _NervaPanelState extends State<NervaPanel> {
   }
 
   void _menu(String opcion) {
+    if (opcion == 'movil') _dialogoCelular();
     if (opcion == 'tecnico') _dialogoClave();
     if (opcion == 'agenda') _dialogoAgenda();
     if (opcion == 'web') launchUrl(Uri.parse('$kNervaCentral/equipo/'));
     if (opcion == 'salir') {
       n.salirTecnico().then((_) => c.reiniciar());
     }
+  }
+
+  /// Taller: QR para usar el chat en el celular (app web /taller/) y los celulares ya vinculados.
+  void _dialogoCelular() {
+    var codigo = '';
+    var cargando = true;
+    var error = '';
+    var moviles = <Map<String, dynamic>>[];
+    var iniciado = false;
+    gFFI.dialogManager.show((setState, close, context) {
+      Future<void> nuevo() async {
+        setState(() {
+          cargando = true;
+          error = '';
+        });
+        final cod = await c.codigoCelular();
+        final ms = await c.celulares();
+        setState(() {
+          cargando = false;
+          codigo = cod ?? '';
+          if (cod == null) error = nt('m_error');
+          if (ms != null) moviles = ms;
+        });
+      }
+
+      Future<void> quitar(String mid) async {
+        await c.quitarCelular(mid);
+        final ms = await c.celulares();
+        if (ms != null) setState(() => moviles = ms);
+      }
+
+      if (!iniciado) {
+        iniciado = true;
+        Future.microtask(nuevo);
+      }
+      final tenue = Theme.of(context).hintColor;
+      final web = kNervaCentral.replaceFirst(RegExp(r'^https?://'), '');
+      return CustomAlertDialog(
+        title: Text(nt('m_movil')),
+        contentBoxConstraints:
+            const BoxConstraints(minWidth: 480, maxWidth: 480, maxHeight: 600),
+        content: SingleChildScrollView(
+          child: Column(
+            crossAxisAlignment: CrossAxisAlignment.start,
+            mainAxisSize: MainAxisSize.min,
+            children: [
+              Text(nt('m_ayuda')),
+              const SizedBox(height: 14),
+              Center(
+                child: SizedBox(
+                  width: 210,
+                  height: 210,
+                  child: cargando
+                      ? const Center(child: CircularProgressIndicator())
+                      : codigo.isEmpty
+                          ? Center(
+                              child: Text(error,
+                                  textAlign: TextAlign.center,
+                                  style: const TextStyle(color: Colors.red)))
+                          : Container(
+                              color: Colors.white,
+                              padding: const EdgeInsets.all(8),
+                              child: QrImageView(
+                                  backgroundColor: Colors.white,
+                                  data: '$kNervaCentral/taller/#c=$codigo',
+                                  version: QrVersions.auto,
+                                  size: 194,
+                                  gapless: false),
+                            ),
+                ),
+              ),
+              if (codigo.isNotEmpty) ...[
+                const SizedBox(height: 10),
+                Center(
+                  child: SelectableText(
+                      '${codigo.substring(0, 4)} ${codigo.substring(4)}',
+                      style: const TextStyle(
+                          fontSize: 22,
+                          letterSpacing: 3,
+                          fontWeight: FontWeight.w600)),
+                ),
+                Center(
+                  child: Text(nt('m_vence'),
+                      style: TextStyle(fontSize: 12, color: tenue)),
+                ),
+                const SizedBox(height: 6),
+                Center(
+                  child: Text(nt('m_manual').replaceAll('{url}', '$web/taller'),
+                      textAlign: TextAlign.center,
+                      style: TextStyle(fontSize: 12, color: tenue)),
+                ),
+              ],
+              const SizedBox(height: 18),
+              Text(nt('m_vinculados'),
+                  style: const TextStyle(fontWeight: FontWeight.w600)),
+              const SizedBox(height: 4),
+              if (moviles.isEmpty)
+                Text(nt('m_ninguno'), style: TextStyle(color: tenue)),
+              ...moviles.map((m) => ListTile(
+                    dense: true,
+                    contentPadding: EdgeInsets.zero,
+                    leading: const Icon(Icons.smartphone),
+                    title: Text(m['nombre']?.toString() ?? ''),
+                    subtitle: Text(
+                        '${nt('m_usado')} ${_haceCuanto(m['ultimo'])}'),
+                    trailing: TextButton(
+                        onPressed: () => quitar(m['n']?.toString() ?? ''),
+                        child: Text(nt('m_quitar'))),
+                  )),
+            ],
+          ),
+        ),
+        actions: [
+          dialogButton(nt('m_nuevo'),
+              onPressed: cargando ? null : nuevo, isOutline: true),
+          dialogButton(nt('t_cerrar'), onPressed: close),
+        ],
+        onCancel: close,
+      );
+    });
   }
 
   void _dialogoClave() {

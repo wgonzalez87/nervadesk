@@ -717,6 +717,71 @@ const Map<String, Map<String, String>> _textos = {
     'fr': 'Version {n}',
     'en': 'Version {n}'
   },
+  // ---- taller: chat en el celular (QR) ----
+  'm_movil': {
+    'es': 'Chat en el celular',
+    'it': 'Chat sul telefono',
+    'fr': 'Chat sur le téléphone',
+    'en': 'Chat on your phone'
+  },
+  'm_ayuda': {
+    'es':
+        'Escanee este código con la cámara del celular. Se abre el chat con el soporte Nerva, donde puede mandar fotos y videos. Para tenerlo como una app, en el navegador del celular elija «Agregar a pantalla de inicio».',
+    'it':
+        'Inquadri questo codice con la fotocamera del telefono. Si apre la chat con l’assistenza Nerva, dove può inviare foto e video. Per averla come app, nel browser del telefono scelga «Aggiungi a schermata Home».',
+    'fr':
+        'Scannez ce code avec l’appareil photo du téléphone. La discussion avec le support Nerva s’ouvre : vous pouvez y envoyer des photos et des vidéos. Pour l’avoir comme une application, dans le navigateur du téléphone choisissez « Ajouter à l’écran d’accueil ».',
+    'en':
+        'Scan this code with the phone camera. It opens the chat with Nerva support, where you can send photos and videos. To keep it as an app, choose “Add to Home screen” in the phone browser.'
+  },
+  'm_vence': {
+    'es': 'Sirve una sola vez y vence en 10 minutos',
+    'it': 'Vale una sola volta e scade tra 10 minuti',
+    'fr': 'Valable une seule fois, expire dans 10 minutes',
+    'en': 'Single use, expires in 10 minutes'
+  },
+  'm_manual': {
+    'es': 'Sin cámara: abra {url} en el celular y escriba el código.',
+    'it': 'Senza fotocamera: apra {url} sul telefono e scriva il codice.',
+    'fr':
+        'Sans appareil photo : ouvrez {url} sur le téléphone et saisissez le code.',
+    'en': 'No camera: open {url} on the phone and type the code.'
+  },
+  'm_vinculados': {
+    'es': 'Celulares vinculados',
+    'it': 'Telefoni collegati',
+    'fr': 'Téléphones associés',
+    'en': 'Linked phones'
+  },
+  'm_ninguno': {
+    'es': 'Ninguno todavía.',
+    'it': 'Nessuno per ora.',
+    'fr': 'Aucun pour l’instant.',
+    'en': 'None yet.'
+  },
+  'm_usado': {'es': 'Usado', 'it': 'Usato', 'fr': 'Utilisé', 'en': 'Used'},
+  'm_quitar': {
+    'es': 'Quitar',
+    'it': 'Rimuovi',
+    'fr': 'Retirer',
+    'en': 'Remove'
+  },
+  'm_nuevo': {
+    'es': 'Código nuevo',
+    'it': 'Nuovo codice',
+    'fr': 'Nouveau code',
+    'en': 'New code'
+  },
+  'm_error': {
+    'es':
+        'No se pudo generar el código. Revise la conexión a internet y pruebe de nuevo en un minuto.',
+    'it':
+        'Impossibile generare il codice. Controlli la connessione a internet e riprovi tra un minuto.',
+    'fr':
+        'Impossible de générer le code. Vérifiez la connexion Internet et réessayez dans une minute.',
+    'en':
+        'Could not create the code. Check the internet connection and try again in a minute.'
+  },
 };
 
 /// Texto de la interfaz en el idioma de esta PC.

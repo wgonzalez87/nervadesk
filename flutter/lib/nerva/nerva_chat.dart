@@ -438,6 +438,52 @@ class NervaChat {
     return r.statusCode == 200;
   }
 
+  // ---------------- Celular del taller (app web /taller/, se vincula con un QR) ----------------
+
+  /// Código de un solo uso (vence en 10 min) para vincular un celular; null si no se pudo
+  /// (sin conexión o el chat de este equipo todavía no está dado de alta).
+  Future<String?> codigoCelular() async {
+    try {
+      if (_token.isEmpty || !habilitado.value) return null;
+      final r = await n.central(
+          'POST', '/api/chat/movil/codigo?id=${await _idTaller()}',
+          taller: _token);
+      if (r.statusCode != 200) return null;
+      final c = n.json(r)['codigo']?.toString() ?? '';
+      return c.isEmpty ? null : c;
+    } catch (_) {
+      return null;
+    }
+  }
+
+  /// Celulares vinculados a este taller ({n, nombre, creado, ultimo}); null si no se pudo consultar.
+  Future<List<Map<String, dynamic>>?> celulares() async {
+    try {
+      if (_token.isEmpty) return [];
+      final r = await n.central(
+          'GET', '/api/chat/moviles?id=${await _idTaller()}',
+          taller: _token);
+      if (r.statusCode != 200) return null;
+      return ((n.json(r)['moviles'] as List?) ?? [])
+          .whereType<Map>()
+          .map((m) => Map<String, dynamic>.from(m))
+          .toList();
+    } catch (_) {
+      return null;
+    }
+  }
+
+  Future<bool> quitarCelular(String mid) async {
+    try {
+      final r = await n.central(
+          'POST', '/api/chat/movil/quitar?id=${await _idTaller()}',
+          cuerpo: {'n': mid}, taller: _token);
+      return r.statusCode == 200;
+    } catch (_) {
+      return false;
+    }
+  }
+
   // ---------------- Archivos ----------------
 
   Map<String, String> cabeceras() => esTecnico
