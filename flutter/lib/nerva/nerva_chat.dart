@@ -413,6 +413,13 @@ class NervaChat {
   void abrir(String sala) {
     salaAbierta.value = sala;
     if (esTecnico) {
+      final i = salas.indexWhere((s) => s['sala'] == sala && s['nueva'] == true);
+      if (i >= 0) {
+        salas[i] = Map<String, dynamic>.from(salas[i])
+          ..['nueva'] = false
+          ..['sinLeer'] = 0;
+        sinLeer.value = (sinLeer.value - 1).clamp(0, 9999);
+      }
       unawaited(cargarSala(sala));
     } else {
       // taller: los mensajes ya están (llegan todos juntos); si la está mirando, quedan leídos
@@ -662,8 +669,12 @@ class NervaChat {
     }
   }
 
-  /// Baja el archivo a Descargas\NervaDesk. Fotos, PDF, videos y texto se abren; el resto se muestra en la carpeta.
-  Future<void> abrirArchivo(String sala, Map a) async {
+  String _nombreSeguro(Map a) => (a['nombre'] ?? 'archivo')
+      .toString()
+      .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_');
+
+  /// Baja el archivo de la central a f. Si falla, avisa y no deja el archivo a medias.
+  Future<bool> _bajarA(String sala, Map a, File f) async {
     final c = HttpClient()..connectionTimeout = const Duration(seconds: 20);
     try {
       final req = await c.getUrl(Uri.parse(urlArchivo(sala, a['id'].toString())));
@@ -672,14 +683,30 @@ class NervaChat {
       if (res.statusCode != 200) {
         await res.drain<void>();
         showToast(nt('noDescargado'));
-        return;
+        return false;
       }
+      if (((a['tam'] as num?) ?? 0) > 5000000) showToast(nt('descargando'));
+      await res.pipe(f.openWrite());
+      return true;
+    } catch (_) {
+      try {
+        if (await f.exists()) await f.delete();
+      } catch (_) {}
+      showToast(nt('noDescargado'));
+      return false;
+    } finally {
+      c.close(force: true);
+    }
+  }
+
+  /// Tocar el adjunto: lo baja a Descargas\NervaDesk y lo abre (fotos, PDF, videos y texto); el resto se muestra
+  /// en la carpeta.
+  Future<void> abrirArchivo(String sala, Map a) async {
+    try {
       final base = await getDownloadsDirectory() ?? await getTemporaryDirectory();
       final dir = Directory('${base.path}${Platform.pathSeparator}NervaDesk');
       await dir.create(recursive: true);
-      final nombre = (a['nombre'] ?? 'archivo')
-          .toString()
-          .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1f]'), '_');
+      final nombre = _nombreSeguro(a);
       final punto = nombre.lastIndexOf('.');
       final raiz = punto > 0 ? nombre.substring(0, punto) : nombre;
       final ext = punto > 0 ? nombre.substring(punto) : '';
@@ -687,7 +714,7 @@ class NervaChat {
       for (var i = 2; await f.exists(); i++) {
         f = File('${dir.path}${Platform.pathSeparator}$raiz ($i)$ext');
       }
-      await res.pipe(f.openWrite());
+      if (!await _bajarA(sala, a, f)) return;
       final e = ext.replaceFirst('.', '').toLowerCase();
       if (_kAbribles.contains(e)) {
         await launchUrl(Uri.file(f.path));
@@ -697,8 +724,25 @@ class NervaChat {
       }
     } catch (_) {
       showToast(nt('noDescargado'));
-    } finally {
-      c.close(force: true);
+    }
+  }
+
+  /// Botón «Descargar» de un adjunto: pregunta dónde guardarlo (Guardar como, arranca en Descargas).
+  Future<void> guardarArchivo(String sala, Map a) async {
+    String? ruta;
+    try {
+      final base = await getDownloadsDirectory();
+      ruta = await FilePicker.platform.saveFile(
+          dialogTitle: nt('descargar'),
+          fileName: _nombreSeguro(a),
+          initialDirectory: base?.path);
+    } catch (_) {
+      ruta = null;
+    }
+    if (ruta == null || ruta.isEmpty) return;
+    final f = File(ruta);
+    if (await _bajarA(sala, a, f)) {
+      showToast('${nt('guardadoEn')} ${f.path}', timeout: const Duration(seconds: 5));
     }
   }
 }
@@ -1252,6 +1296,35 @@ Widget _globoN(int n) => Container(
 final _ctrlFiltroChat = TextEditingController();
 final _filtroChat = ''.obs;
 
+// NERVA DESK: talleres con sus garantías plegadas (IDs separados por coma). Queda guardado en la PC.
+const String _kOptGarPlegados = 'nerva-gar-plegados';
+final _garPlegados = (() {
+  try {
+    return bind.mainGetLocalOption(key: _kOptGarPlegados);
+  } catch (_) {
+    return '';
+  }
+})()
+    .obs;
+
+void _alternarPlegado(String id) {
+  final p = _garPlegados.value.split(',').where((x) => x.isNotEmpty).toSet();
+  if (!p.remove(id)) p.add(id);
+  _garPlegados.value = p.join(',');
+  unawaited(bind.mainSetLocalOption(key: _kOptGarPlegados, value: _garPlegados.value));
+}
+
+Widget _chipNueva() => Container(
+      height: 18,
+      padding: const EdgeInsets.symmetric(horizontal: 7),
+      alignment: Alignment.center,
+      decoration: BoxDecoration(
+          color: _kAmbar, borderRadius: BorderRadius.circular(9)),
+      child: Text(nt('g_chipNueva'),
+          style: const TextStyle(
+              color: Colors.black, fontSize: 11, fontWeight: FontWeight.w600)),
+    );
+
 class _Lateral extends StatelessWidget {
   const _Lateral({Key? key}) : super(key: key);
 
@@ -1355,6 +1428,11 @@ class _Lateral extends StatelessWidget {
           for (final s in c.salas.where((s) => s['tipo'] == 'garantia')) {
             if (coincide(s)) (grupos[s['id']?.toString() ?? ''] ??= []).add(s);
           }
+          // plegados: solo el encabezado del taller (mientras se busca, todo desplegado)
+          final plegados = _garPlegados.value.split(',').toSet();
+          final slGar = grupos.values
+              .expand((xs) => xs)
+              .fold<int>(0, (a, s) => a + ((s['sinLeer'] as num?)?.toInt() ?? 0));
           return ListView(children: [
             if (q.isEmpty) ...[
               _seccion(nt('t_equipo')),
@@ -1373,10 +1451,11 @@ class _Lateral extends StatelessWidget {
               ),
             ...talleres.map((s) => _item(s, abierta)),
             ...contactos.map((s) => _item(s, abierta)),
-            if (grupos.isNotEmpty) _seccion(nt('t_garantias')),
+            if (grupos.isNotEmpty) _seccion(nt('t_garantias'), n: slGar),
             for (final g in grupos.entries) ...[
-              _grupoTaller(g.key, g.value.first),
-              ...g.value.map((s) => _item(s, abierta, enGrupo: true)),
+              _grupoTaller(g.key, g.value, q.isEmpty && plegados.contains(g.key)),
+              if (q.isNotEmpty || !plegados.contains(g.key))
+                ...g.value.map((s) => _item(s, abierta, enGrupo: true)),
             ],
           ]);
         }),
@@ -1384,31 +1463,60 @@ class _Lateral extends StatelessWidget {
     ]);
   }
 
-  Widget _seccion(String t) => Padding(
+  Widget _seccion(String t, {int n = 0}) => Padding(
         padding: const EdgeInsets.fromLTRB(14, 14, 14, 4),
-        child: Text(t.toUpperCase(),
-            style: const TextStyle(
-                fontSize: 11, letterSpacing: 0.6, color: _kGris)),
+        child: Row(children: [
+          Text(t.toUpperCase(),
+              style: const TextStyle(
+                  fontSize: 11, letterSpacing: 0.6, color: _kGris)),
+          if (n > 0) _globoN(n).marginOnly(left: 8),
+        ]),
       );
 
-  /// Encabezado de las garantías de un taller (el que las abrió).
-  Widget _grupoTaller(String id, Map<String, dynamic> s) {
+  /// Encabezado de las garantías de un taller (el que las abrió). Tocándolo se pliega o despliega; muestra cuántas
+  /// garantías tiene y la suma de lo sin leer de todas.
+  Widget _grupoTaller(String id, List<Map<String, dynamic>> xs, bool plegado) {
+    final s = xs.first;
     final nombre = (s['taller'] ?? '').toString();
-    return Padding(
-      padding: const EdgeInsets.fromLTRB(14, 8, 14, 2),
-      child: Row(children: [
-        _punto(s['enLinea'] == true ? _kVerde : Colors.grey.withOpacity(0.5)),
-        const SizedBox(width: 10),
-        Expanded(
-          child: Text(nombre.isEmpty ? 'ID ${_idBonito(id)}' : nombre,
-              overflow: TextOverflow.ellipsis,
-              style:
-                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
-        ),
-        if (nombre.isNotEmpty)
-          Text(_idBonito(id),
-              style: const TextStyle(fontSize: 11, color: _kGris)),
-      ]),
+    final sl = xs.fold<int>(0, (a, x) => a + ((x['sinLeer'] as num?)?.toInt() ?? 0));
+    final nuevas = xs.any((x) => x['nueva'] == true);
+    return InkWell(
+      onTap: () => _alternarPlegado(id),
+      child: Padding(
+        padding: const EdgeInsets.fromLTRB(6, 8, 14, 4),
+        child: Row(children: [
+          Icon(plegado ? Icons.chevron_right : Icons.expand_more,
+              size: 18, color: _kGris),
+          const SizedBox(width: 2),
+          _punto(s['enLinea'] == true ? _kVerde : Colors.grey.withOpacity(0.5)),
+          const SizedBox(width: 8),
+          Expanded(
+            child: Row(children: [
+              Flexible(
+                child: Text(nombre.isEmpty ? 'ID ${_idBonito(id)}' : nombre,
+                    overflow: TextOverflow.ellipsis,
+                    style: const TextStyle(
+                        fontSize: 13, fontWeight: FontWeight.w600)),
+              ),
+              const SizedBox(width: 8),
+              Tooltip(
+                message: '${xs.length} ${nt('g_cantidad')}',
+                child: Row(mainAxisSize: MainAxisSize.min, children: [
+                  const Icon(Icons.verified_user_outlined,
+                      size: 12, color: _kGris),
+                  Text(' ${xs.length}',
+                      style: const TextStyle(fontSize: 11, color: _kGris)),
+                ]),
+              ),
+            ]),
+          ),
+          if (nombre.isNotEmpty)
+            Text(_idBonito(id),
+                style: const TextStyle(fontSize: 11, color: _kGris)),
+          if (plegado && nuevas) _chipNueva().marginOnly(left: 6),
+          if (sl > 0) _globoN(sl).marginOnly(left: 6),
+        ]),
+      ),
     );
   }
 
@@ -1451,7 +1559,10 @@ class _Lateral extends StatelessWidget {
                     style: (enGrupo ? _kEstiloVin : const TextStyle()).copyWith(
                         fontWeight:
                             sl > 0 ? FontWeight.w600 : FontWeight.normal)),
-                Text(s['ultTexto']?.toString() ?? '',
+                Text(
+                    (s['ultTexto']?.toString() ?? '').isEmpty && enGrupo
+                        ? nt('c_sinMensajes')
+                        : s['ultTexto']?.toString() ?? '',
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 12, color: _kGris)),
               ],
@@ -1463,7 +1574,10 @@ class _Lateral extends StatelessWidget {
             children: [
               Text(_hora(s['ult']),
                   style: const TextStyle(fontSize: 11, color: _kGris)),
-              if (sl > 0) _globoN(sl).marginOnly(top: 3),
+              if (s['nueva'] == true)
+                _chipNueva().marginOnly(top: 3)
+              else if (sl > 0)
+                _globoN(sl).marginOnly(top: 3),
             ],
           ),
         ]),
@@ -1907,42 +2021,75 @@ class _ConversacionState extends State<_Conversacion> {
     final tipo = a['tipo']?.toString() ?? '';
     final nombre = a['nombre']?.toString() ?? '';
     void abrir() => c.abrirArchivo(sala, a);
-    Widget ficha(IconData icono) => InkWell(
-          onTap: abrir,
-          child: Container(
-            padding: const EdgeInsets.symmetric(horizontal: 10, vertical: 8),
-            margin: const EdgeInsets.only(bottom: 4),
-            decoration: BoxDecoration(
-              border: Border.all(color: Colors.grey.withOpacity(0.35)),
-              borderRadius: BorderRadius.circular(6),
+    // botón «Descargar» (Guardar como); sobre una foto va en un círculo oscuro, arriba a la derecha
+    Widget bajar({bool sobreFoto = false}) => Tooltip(
+          message: nt('descargar'),
+          child: InkWell(
+            onTap: () => c.guardarArchivo(sala, a),
+            customBorder: const CircleBorder(),
+            child: Container(
+              width: 30,
+              height: 30,
+              alignment: Alignment.center,
+              decoration: sobreFoto
+                  ? BoxDecoration(
+                      color: Colors.black.withOpacity(0.55),
+                      shape: BoxShape.circle)
+                  : null,
+              child: Icon(Icons.download_rounded,
+                  size: 19, color: sobreFoto ? Colors.white : _kAzul),
             ),
-            child: Row(mainAxisSize: MainAxisSize.min, children: [
-              Icon(icono, size: 20, color: _kAzul),
-              const SizedBox(width: 8),
-              Flexible(child: Text(nombre, overflow: TextOverflow.ellipsis)),
-              const SizedBox(width: 8),
-              Text(_tam(a['tam']), style: const TextStyle(fontSize: 11, color: _kGris)),
-            ]),
           ),
+        );
+    Widget ficha(IconData icono) => Container(
+          margin: const EdgeInsets.only(bottom: 4),
+          decoration: BoxDecoration(
+            border: Border.all(color: Colors.grey.withOpacity(0.35)),
+            borderRadius: BorderRadius.circular(6),
+          ),
+          child: Row(mainAxisSize: MainAxisSize.min, children: [
+            Flexible(
+              child: InkWell(
+                onTap: abrir,
+                child: Padding(
+                  padding: const EdgeInsets.fromLTRB(10, 8, 6, 8),
+                  child: Row(mainAxisSize: MainAxisSize.min, children: [
+                    Icon(icono, size: 20, color: _kAzul),
+                    const SizedBox(width: 8),
+                    Flexible(
+                        child: Text(nombre, overflow: TextOverflow.ellipsis)),
+                    const SizedBox(width: 8),
+                    Text(_tam(a['tam']),
+                        style: const TextStyle(fontSize: 11, color: _kGris)),
+                  ]),
+                ),
+              ),
+            ),
+            bajar().marginOnly(right: 4),
+          ]),
         );
     if (RegExp(r'^image/(jpeg|png|gif|webp|bmp)$').hasMatch(tipo)) {
       return Padding(
         padding: const EdgeInsets.only(bottom: 4),
-        child: InkWell(
-          onTap: abrir,
-          child: ClipRRect(
-            borderRadius: BorderRadius.circular(6),
-            child: ConstrainedBox(
-              constraints: const BoxConstraints(maxWidth: 300, maxHeight: 260),
-              child: Image.network(
-                c.urlArchivo(sala, a['id'].toString()),
-                headers: c.cabeceras(),
-                fit: BoxFit.contain,
-                errorBuilder: (_, __, ___) => ficha(Icons.image_outlined),
+        child: Stack(children: [
+          InkWell(
+            onTap: abrir,
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(6),
+              child: ConstrainedBox(
+                constraints:
+                    const BoxConstraints(maxWidth: 300, maxHeight: 260),
+                child: Image.network(
+                  c.urlArchivo(sala, a['id'].toString()),
+                  headers: c.cabeceras(),
+                  fit: BoxFit.contain,
+                  errorBuilder: (_, __, ___) => ficha(Icons.image_outlined),
+                ),
               ),
             ),
           ),
-        ),
+          Positioned(top: 6, right: 6, child: bajar(sobreFoto: true)),
+        ]),
       );
     }
     if (tipo.startsWith('video/')) return ficha(Icons.movie_outlined);

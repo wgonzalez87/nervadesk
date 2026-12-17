@@ -230,6 +230,31 @@ const Map<String, Map<String, String>> _textos = {
     'fr': 'Impossible de télécharger le fichier.',
     'en': 'The file could not be downloaded.'
   },
+  'descargar': {
+    'es': 'Descargar',
+    'it': 'Scarica',
+    'fr': 'Télécharger',
+    'en': 'Download'
+  },
+  'descargando': {
+    'es': 'Descargando…',
+    'it': 'Download in corso…',
+    'fr': 'Téléchargement…',
+    'en': 'Downloading…'
+  },
+  'guardadoEn': {
+    'es': 'Guardado:',
+    'it': 'Salvato:',
+    'fr': 'Enregistré :',
+    'en': 'Saved:'
+  },
+  'g_chipNueva': {'es': 'Nueva', 'it': 'Nuova', 'fr': 'Nouvelle', 'en': 'New'},
+  'g_cantidad': {
+    'es': 'garantías',
+    'it': 'garanzie',
+    'fr': 'garanties',
+    'en': 'warranty claims'
+  },
   'guardadoDescargas': {
     'es': 'Guardado en Descargas\\NervaDesk.',
     'it': 'Salvato in Download\\NervaDesk.',
