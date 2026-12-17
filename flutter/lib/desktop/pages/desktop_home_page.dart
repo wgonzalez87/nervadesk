@@ -132,7 +132,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     return ChangeNotifierProvider.value(
       value: gFFI.serverModel,
       child: Container(
-        width: isIncomingOnly ? 280.0 : 200.0,
+        // NERVA DESK: más ancho (200 → 290) para que no se corten los botones de la tarjeta Nerva
+        width: isIncomingOnly ? 280.0 : 290.0,
         color: Theme.of(context).colorScheme.background,
         child: Stack(
           children: [

@@ -9,6 +9,7 @@ import 'package:get/get.dart';
 
 import '../common.dart';
 import 'model.dart';
+import '../nerva/nerva_desk.dart' show nt;
 
 enum PeerTabIndex {
   recent,
@@ -35,14 +36,14 @@ class PeerTabModel with ChangeNotifier {
     Icons.star,
     Icons.explore,
     IconFont.addressBook,
-    IconFont.deviceGroupFill,
+    Icons.storefront_outlined, // NERVA DESK: «Equipos» (en lugar de «Dispositivos accesibles»)
   ];
   List<bool> isEnabled = List.from([
     true,
     true,
     !isWeb && bind.mainGetLocalOption(key: "disable-discovery-panel") != "Y",
     !(bind.isDisableAb() || bind.isDisableAccount()),
-    !(bind.isDisableGroupPanel() || bind.isDisableAccount()),
+    true, // NERVA DESK: «Equipos» (los registrados y los que esperan el alta), sin servidor Pro
   ]);
   final List<bool> _isVisible = List.filled(maxTabCount, true, growable: false);
   List<bool> get isVisibleEnabled => () {
@@ -125,6 +126,7 @@ class PeerTabModel with ChangeNotifier {
   }
 
   String tabTooltip(int index) {
+    if (index == PeerTabIndex.group.index) return nt('t_agenda'); // NERVA DESK
     if (index >= 0 && index < tabNames.length) {
       return translate(tabNames[index]);
     }

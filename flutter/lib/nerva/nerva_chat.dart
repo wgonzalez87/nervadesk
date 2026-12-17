@@ -1,7 +1,8 @@
 // NERVA DESK: chat sin estar conectado, en una pestaña "Chat" de la ventana principal.
 // - Taller: una conversación con CADA técnico (atienden por separado); el globito de cada uno en la tarjeta
 //   "Soporte Nerva" abre la suya. Si un técnico le escribe, se abre sola y la ventana pasa al frente.
-//   Garantías: una conversación por VIN con el técnico que elige; lo que sube queda en la carpeta de ese VIN.
+//   Garantías: una conversación por VIN (solo pone el VIN; la ven todos los técnicos); lo que sube queda en la
+//   carpeta de ese VIN.
 //   Abajo a la izquierda, el QR para seguir el chat en el celular (app web /taller/).
 // - Técnico: SUS conversaciones con los talleres (con "Conectar" siempre a mano), sus garantías y el chat del equipo
 //   (canales y privados). Menú ⋮ → «Chat en el celular»: QR para entrar a /equipo/ sin escribir la clave.
@@ -206,6 +207,8 @@ class NervaChat {
       _tic++;
       if (esTecnico) {
         if (_tic % 3 == 1) await _cargarSalas();
+        // los equipos registrados: los contactos del chat (los que todavía no tienen conversación)
+        if (_tic % 20 == 2) unawaited(n.cargarAgenda());
         final s = salaAbierta.value;
         if (s.isNotEmpty && pestanaVisible) await cargarSala(s);
       } else if (n.autorizado.value == true &&
@@ -435,7 +438,8 @@ class NervaChat {
     try {
       if (!chatListo) return '';
       final r = await n.central('POST', '/api/chat/garantia?id=${await _idTaller()}',
-          cuerpo: {'vin': vin, 'tecnico': tecnico}, taller: _token);
+          cuerpo: {'vin': vin, if (tecnico.isNotEmpty) 'tecnico': tecnico},
+          taller: _token);
       if (r.statusCode == 400 && n.json(r)['error'] == 'vin') return 'vin';
       if (r.statusCode != 200) return '';
       final v = ((n.json(r)['garantia'] as Map?) ?? {})['vin']?.toString() ?? '';
@@ -711,7 +715,7 @@ class NervaChatPage extends StatelessWidget {
       if (NervaDesk.i.esTecnico.value) {
         final sala = c.salaAbierta.value;
         return Row(children: [
-          const SizedBox(width: 300, child: _Lateral()),
+          const SizedBox(width: 340, child: _Lateral()),
           VerticalDivider(width: 1, thickness: 1, color: Colors.grey.withOpacity(0.25)),
           Expanded(
             child: sala.isEmpty
@@ -752,7 +756,7 @@ class NervaChatPage extends StatelessWidget {
         sala = ts.first['usuario'].toString();
       }
       return Row(children: [
-        SizedBox(width: 250, child: _LateralTaller(abierta: sala)),
+        SizedBox(width: 290, child: _LateralTaller(abierta: sala)),
         VerticalDivider(width: 1, thickness: 1, color: Colors.grey.withOpacity(0.25)),
         Expanded(child: _Conversacion(key: ValueKey('w:$sala'), sala: sala)),
       ]);
@@ -880,7 +884,7 @@ class _LateralTaller extends StatelessWidget {
                   lead: const Icon(Icons.verified_user_outlined, size: 16, color: _kAzul),
                   titulo: Text(g['vin']?.toString() ?? '',
                       overflow: TextOverflow.ellipsis, style: _kEstiloVin),
-                  sub: t == null ? '' : nervaNombreTec(t));
+                  sub: t == null ? nt('g_todos') : nervaNombreTec(t));
             }),
           ]);
         }),
@@ -1039,17 +1043,10 @@ class _PanelCelularState extends State<_PanelCelular> {
   }
 }
 
-/// Taller: abrir una garantía con el VIN del vehículo (y el técnico, si hay más de uno).
+/// Taller: abrir una garantía con el VIN del vehículo (solo el VIN: la ven todos los técnicos de Nerva).
 void dialogoGarantia() {
   final c = NervaChat.i;
   final ctrl = TextEditingController();
-  final ts = NervaDesk.i.tecnicosTaller.toList();
-  final abierta = c.salaAbierta.value;
-  String? tec = ts.any((t) => t['usuario'] == abierta)
-      ? abierta
-      : (ts.firstWhereOrNull((t) => t['estado'] == 'disponible') ??
-              (ts.isEmpty ? null : ts.first))?['usuario']
-          ?.toString();
   var error = '';
   var enviando = false;
   gFFI.dialogManager.show((setState, close, context) {
@@ -1064,7 +1061,7 @@ void dialogoGarantia() {
         enviando = true;
         error = '';
       });
-      final r = await c.crearGarantia(v, tec ?? '');
+      final r = await c.crearGarantia(v, '');
       if (r.startsWith('g:')) {
         close();
         abrirPestanaChat(sala: r);
@@ -1105,17 +1102,6 @@ void dialogoGarantia() {
               onChanged: (_) => setState(() => error = ''),
               onSubmitted: (_) => abrir(),
             ),
-            if (ts.length > 1)
-              DropdownButtonFormField<String>(
-                value: tec,
-                decoration: InputDecoration(labelText: nt('g_tecnico')),
-                items: ts
-                    .map((t) => DropdownMenuItem<String>(
-                        value: t['usuario'].toString(),
-                        child: Text(nervaNombreTec(t))))
-                    .toList(),
-                onChanged: (v) => setState(() => tec = v),
-              ),
           ],
         ),
       ),
@@ -1262,6 +1248,10 @@ Widget _globoN(int n) => Container(
           style: const TextStyle(color: Colors.white, fontSize: 11)),
     );
 
+// NERVA DESK: buscador del chat del técnico (talleres, IDs y VIN). Fuera del widget, así sobrevive si se redibuja.
+final _ctrlFiltroChat = TextEditingController();
+final _filtroChat = ''.obs;
+
 class _Lateral extends StatelessWidget {
   const _Lateral({Key? key}) : super(key: key);
 
@@ -1294,27 +1284,100 @@ class _Lateral extends StatelessWidget {
         ]),
       ),
       Divider(height: 1, color: Colors.grey.withOpacity(0.25)),
+      // buscador: talleres (nombre o ID) y garantías (VIN, taller o ID)
+      Padding(
+        padding: const EdgeInsets.fromLTRB(10, 8, 10, 4),
+        child: TextField(
+          controller: _ctrlFiltroChat,
+          onChanged: (t) => _filtroChat.value = t,
+          style: const TextStyle(fontSize: 13),
+          decoration: InputDecoration(
+            isDense: true,
+            hintText: nt('c_buscar'),
+            prefixIcon: const Icon(Icons.search, size: 18),
+            prefixIconConstraints: const BoxConstraints(minWidth: 34),
+            suffixIconConstraints: const BoxConstraints(minWidth: 30),
+            suffixIcon: Obx(() => _filtroChat.value.isEmpty
+                ? const SizedBox.shrink()
+                : InkWell(
+                    onTap: () {
+                      _ctrlFiltroChat.clear();
+                      _filtroChat.value = '';
+                    },
+                    child: const Icon(Icons.close, size: 16))),
+            contentPadding: const EdgeInsets.symmetric(vertical: 9),
+            border:
+                OutlineInputBorder(borderRadius: BorderRadius.circular(8)),
+          ),
+        ),
+      ),
       Expanded(
         child: Obx(() {
+          final n = NervaDesk.i;
           final abierta = c.salaAbierta.value;
+          final q = _filtroChat.value.trim().toLowerCase();
+          final qId = q.replaceAll(' ', '');
+          bool coincide(Map<String, dynamic> s) =>
+              q.isEmpty ||
+              [s['titulo'], s['taller'], s['vin']]
+                  .any((x) => (x ?? '').toString().toLowerCase().contains(q)) ||
+              (qId.isNotEmpty && (s['id'] ?? '').toString().contains(qId));
           final equipo = c.salas
               .where((s) => s['tipo'] != 'taller' && s['tipo'] != 'garantia')
               .toList();
-          final talleres = c.salas.where((s) => s['tipo'] == 'taller').toList();
-          final garantias = c.salas.where((s) => s['tipo'] == 'garantia').toList();
+          final talleres = c.salas
+              .where((s) => s['tipo'] == 'taller' && coincide(s))
+              .toList();
+          // contactos: los equipos registrados con los que todavía no hay conversación
+          final conConv = c.salas
+              .where((s) => s['tipo'] == 'taller')
+              .map((s) => s['id']?.toString())
+              .toSet();
+          final ahora = DateTime.now().millisecondsSinceEpoch;
+          final contactos = n.agenda.entries
+              .where((e) => !conConv.contains(e.key))
+              .map((e) => <String, dynamic>{
+                    'sala': 't:${e.key}',
+                    'tipo': 'taller',
+                    'titulo': (e.value['nombre'] ?? '').toString(),
+                    'id': e.key,
+                    'ultTexto': nt('c_sinMensajes'),
+                    'enLinea': ahora - (n.vistos[e.key] ?? 0) < 75000,
+                  })
+              .where(coincide)
+              .toList()
+            ..sort((a, b) => a['titulo']
+                .toString()
+                .toLowerCase()
+                .compareTo(b['titulo'].toString().toLowerCase()));
+          // garantías agrupadas por el taller que las abrió (c.salas ya viene con la última novedad primero)
+          final grupos = <String, List<Map<String, dynamic>>>{};
+          for (final s in c.salas.where((s) => s['tipo'] == 'garantia')) {
+            if (coincide(s)) (grupos[s['id']?.toString() ?? ''] ??= []).add(s);
+          }
           return ListView(children: [
-            _seccion(nt('t_equipo')),
-            ...equipo.map((s) => _item(s, abierta)),
+            if (q.isEmpty) ...[
+              _seccion(nt('t_equipo')),
+              ...equipo.map((s) => _item(s, abierta)),
+            ],
             _seccion(nt('t_talleres')),
-            if (talleres.isEmpty)
+            if (talleres.isEmpty && contactos.isEmpty)
               Padding(
                 padding: const EdgeInsets.fromLTRB(14, 4, 14, 8),
-                child: Text(nt('t_sinConvTalleres'),
+                child: Text(
+                    q.isEmpty
+                        ? nt('t_sinConvTalleres')
+                        : nt('e_sinResultados')
+                            .replaceAll('{q}', _filtroChat.value.trim()),
                     style: const TextStyle(fontSize: 12, color: _kGris)),
               ),
             ...talleres.map((s) => _item(s, abierta)),
-            if (garantias.isNotEmpty) _seccion(nt('t_garantias')),
-            ...garantias.map((s) => _item(s, abierta)),
+            ...contactos.map((s) => _item(s, abierta)),
+            if (grupos.isNotEmpty) _seccion(nt('t_garantias')),
+            for (final g in grupos.entries) ...[
+              _grupoTaller(g.key, g.value.first),
+              ...g.value.map((s) => _item(s, abierta, enGrupo: true)),
+            ],
           ]);
         }),
       ),
@@ -1328,12 +1391,36 @@ class _Lateral extends StatelessWidget {
                 fontSize: 11, letterSpacing: 0.6, color: _kGris)),
       );
 
-  Widget _item(Map<String, dynamic> s, String abierta) {
+  /// Encabezado de las garantías de un taller (el que las abrió).
+  Widget _grupoTaller(String id, Map<String, dynamic> s) {
+    final nombre = (s['taller'] ?? '').toString();
+    return Padding(
+      padding: const EdgeInsets.fromLTRB(14, 8, 14, 2),
+      child: Row(children: [
+        _punto(s['enLinea'] == true ? _kVerde : Colors.grey.withOpacity(0.5)),
+        const SizedBox(width: 10),
+        Expanded(
+          child: Text(nombre.isEmpty ? 'ID ${_idBonito(id)}' : nombre,
+              overflow: TextOverflow.ellipsis,
+              style:
+                  const TextStyle(fontSize: 13, fontWeight: FontWeight.w600)),
+        ),
+        if (nombre.isNotEmpty)
+          Text(_idBonito(id),
+              style: const TextStyle(fontSize: 11, color: _kGris)),
+      ]),
+    );
+  }
+
+  /// Una conversación de la lista. enGrupo: una garantía debajo de su taller (se muestra solo el VIN).
+  Widget _item(Map<String, dynamic> s, String abierta, {bool enGrupo = false}) {
     final c = NervaChat.i;
     final sala = s['sala'].toString();
     final sl = (s['sinLeer'] as num?)?.toInt() ?? 0;
     Widget lead;
-    if (s['tipo'] == 'taller' || s['tipo'] == 'garantia') {
+    if (enGrupo) {
+      lead = const Icon(Icons.verified_user_outlined, size: 14, color: _kAzul);
+    } else if (s['tipo'] == 'taller' || s['tipo'] == 'garantia') {
       lead = _punto(s['enLinea'] == true ? _kVerde : Colors.grey.withOpacity(0.5));
     } else if (s['tipo'] == 'directo') {
       final t = c.tecnicos.firstWhereOrNull((t) => t['nombre'] == s['titulo']);
@@ -1346,11 +1433,12 @@ class _Lateral extends StatelessWidget {
     } else {
       lead = const SizedBox(width: 8);
     }
+    final tit = enGrupo ? (s['vin'] ?? s['titulo']) : s['titulo'];
     return InkWell(
       onTap: () => c.abrir(sala),
       child: Container(
         color: sala == abierta ? _kAzul.withOpacity(0.14) : null,
-        padding: const EdgeInsets.symmetric(horizontal: 14, vertical: 8),
+        padding: EdgeInsets.fromLTRB(enGrupo ? 30 : 14, 8, 14, 8),
         child: Row(children: [
           lead,
           const SizedBox(width: 10),
@@ -1358,10 +1446,11 @@ class _Lateral extends StatelessWidget {
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                Text(s['titulo']?.toString() ?? sala,
+                Text(tit?.toString() ?? sala,
                     overflow: TextOverflow.ellipsis,
-                    style: TextStyle(
-                        fontWeight: sl > 0 ? FontWeight.w600 : FontWeight.normal)),
+                    style: (enGrupo ? _kEstiloVin : const TextStyle()).copyWith(
+                        fontWeight:
+                            sl > 0 ? FontWeight.w600 : FontWeight.normal)),
                 Text(s['ultTexto']?.toString() ?? '',
                     overflow: TextOverflow.ellipsis,
                     style: const TextStyle(fontSize: 12, color: _kGris)),
@@ -1598,7 +1687,9 @@ class _ConversacionState extends State<_Conversacion> {
         final e = t?['estado']?.toString() ?? 'fuera';
         if (esGarantiaTaller) {
           titulo = '${nt('g_una')} · VIN ${sala.substring(2)}';
-          sub = t == null ? '' : '${nervaNombreTec(t)} · ${nervaEstadoTec(e)}';
+          sub = t == null
+              ? nt('g_todos')
+              : '${nervaNombreTec(t)} · ${nervaEstadoTec(e)}';
         } else {
           titulo = t == null ? nt('chatTitulo') : nervaNombreTec(t);
           sub = nervaEstadoTec(e);

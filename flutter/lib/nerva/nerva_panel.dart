@@ -2,10 +2,13 @@
 // Taller: cada técnico con su estado, su globito de chat y su "Solicitar asistencia" (atienden por separado).
 // Técnico: Disponible/Ocupado, pedidos, chat (pestaña) y agenda. Todo en el idioma de la PC (es/it/fr/en).
 // Los dos: aviso de versión nueva con el botón Actualizar (nerva_update.dart) y el número de versión en el menú ⋮.
+import 'dart:async';
+
 import 'package:flutter/material.dart';
 import 'package:get/get.dart';
 
 import '../common.dart';
+import '../common/widgets/peers_view.dart' show peerSearchText;
 import 'nerva_chat.dart';
 import 'nerva_desk.dart';
 import 'nerva_update.dart';
@@ -633,8 +636,8 @@ class _NervaPanelState extends State<NervaPanel> {
             children: [
               if (sinAgendar)
                 TextButton(
-                    onPressed: () => _dialogoTaller(id: id),
-                    child: Text(nt('t_agendar'))),
+                    onPressed: () => _nervaDialogoTaller(id: id),
+                    child: Text(nt('e_alta'))),
               TextButton(
                   onPressed: () {
                     cerrar();
@@ -661,43 +664,91 @@ class _NervaPanelState extends State<NervaPanel> {
     );
   }
 
-  /// Equipos: los pendientes de autorización, los autorizados (= la agenda: nombre del taller) y los rechazados.
+  /// Equipos: los que esperan el alta, los registrados (= la agenda: nombre del taller) y los rechazados.
+  /// Es lo mismo que la pestaña «Equipos» de la ventana principal (NervaEquiposLista).
   void _dialogoAgenda() {
     n.cargarAgenda();
     gFFI.dialogManager.show((setState, close, context) {
-      Widget titulo(String t, {Color? color}) => Text(t,
-              style: TextStyle(fontWeight: FontWeight.w600, color: color))
-          .marginOnly(top: 4, bottom: 4);
       return CustomAlertDialog(
         title: Text(nt('t_agenda')),
         contentBoxConstraints:
-            const BoxConstraints(minWidth: 600, maxWidth: 600, maxHeight: 520),
-        content: Obx(() {
-          final filas = n.agenda.entries.toList()
-            ..sort((a, b) => (a.value['nombre'] ?? '')
-                .toString()
-                .toLowerCase()
-                .compareTo((b.value['nombre'] ?? '').toString().toLowerCase()));
-          // equipos que consultaron la central en los últimos 30 días y todavía no están autorizados ni rechazados
-          final limite = DateTime.now()
-              .subtract(const Duration(days: 30))
-              .millisecondsSinceEpoch;
-          final nuevos = n.vistos.entries
-              .where((v) =>
-                  !n.agenda.containsKey(v.key) &&
-                  !n.rechazados.containsKey(v.key) &&
-                  v.value > limite)
-              .toList()
-            ..sort((a, b) => b.value - a.value);
-          final rechazados = n.rechazados.keys
-              .where((k) => !n.agenda.containsKey(k))
-              .toList();
-          return SingleChildScrollView(
-            child: Column(
-              crossAxisAlignment: CrossAxisAlignment.start,
-              children: [
-                if (nuevos.isNotEmpty) ...[
-                  titulo(nt('t_equiposSinAgendar'), color: _kAmbar),
+            const BoxConstraints(minWidth: 680, maxWidth: 680, maxHeight: 540),
+        content: SingleChildScrollView(child: NervaEquiposLista(cerrar: close)),
+        actions: [
+          dialogButton(nt('t_agregar'),
+              onPressed: () => _nervaDialogoTaller(), isOutline: true),
+          dialogButton(nt('t_cerrar'), onPressed: close),
+        ],
+        onCancel: close,
+      );
+    });
+  }
+}
+
+/// NERVA DESK: los equipos que esperan el alta (arriba, en ámbar), los registrados (la agenda, con su estado en línea)
+/// y los rechazados. Se usa en el diálogo «Equipos» y en la pestaña «Equipos» de la ventana principal.
+/// filtro: buscar por nombre o ID (en la pestaña, el buscador de arriba). cerrar: cierra el diálogo antes de conectar.
+class NervaEquiposLista extends StatelessWidget {
+  final VoidCallback? cerrar;
+  final RxString? filtro;
+  const NervaEquiposLista({Key? key, this.cerrar, this.filtro})
+      : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final n = NervaDesk.i;
+    Widget titulo(String t, {Color? color}) => Text(t,
+            style: TextStyle(fontWeight: FontWeight.w600, color: color))
+        .marginOnly(top: 4, bottom: 4);
+    return Obx(() {
+      final q = (filtro?.value ?? '').trim().toLowerCase();
+      final qId = q.replaceAll(' ', '');
+      bool coincide(String id, String nombre) =>
+          q.isEmpty ||
+          nombre.toLowerCase().contains(q) ||
+          (qId.isNotEmpty && id.contains(qId));
+      final ahora = DateTime.now().millisecondsSinceEpoch;
+      final filas = n.agenda.entries
+          .where((f) => coincide(f.key, f.value['nombre']?.toString() ?? ''))
+          .toList()
+        ..sort((a, b) => (a.value['nombre'] ?? '')
+            .toString()
+            .toLowerCase()
+            .compareTo((b.value['nombre'] ?? '').toString().toLowerCase()));
+      // equipos que consultaron la central en los últimos 30 días y todavía no están dados de alta ni rechazados
+      final limite = DateTime.now()
+          .subtract(const Duration(days: 30))
+          .millisecondsSinceEpoch;
+      final nuevos = n.vistos.entries
+          .where((v) =>
+              !n.agenda.containsKey(v.key) &&
+              !n.rechazados.containsKey(v.key) &&
+              v.value > limite &&
+              coincide(v.key, ''))
+          .toList()
+        ..sort((a, b) => b.value - a.value);
+      final rechazados = n.rechazados.keys
+          .where((k) => !n.agenda.containsKey(k) && coincide(k, ''))
+          .toList();
+      return Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          if (nuevos.isNotEmpty)
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(12, 6, 12, 6),
+              margin: const EdgeInsets.only(bottom: 10),
+              decoration: BoxDecoration(
+                  color: _kAmbar.withOpacity(0.08),
+                  border: Border.all(color: _kAmbar.withOpacity(0.5)),
+                  borderRadius: BorderRadius.circular(8)),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  titulo(
+                      nt('t_pendientesN')
+                          .replaceAll('{n}', '${nuevos.length}'),
+                      color: _kAmbar),
                   Text(nt('t_ayudaPend'),
                           style: const TextStyle(fontSize: 12, color: _kGris))
                       .marginOnly(bottom: 4),
@@ -707,11 +758,12 @@ class _NervaPanelState extends State<NervaPanel> {
                         leading: const Icon(Icons.lock_clock_outlined,
                             color: _kAmbar, size: 20),
                         title: Text('ID ${_idBonito(v.key)}'),
-                        subtitle: Text('${nt('t_visto')} ${_haceCuanto(v.value)}'),
+                        subtitle:
+                            Text('${nt('t_visto')} ${_haceCuanto(v.value)}'),
                         trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                           TextButton(
                               onPressed: () {
-                                close();
+                                cerrar?.call();
                                 connect(context, v.key);
                               },
                               child: Text(nt('t_conectar'))),
@@ -719,154 +771,199 @@ class _NervaPanelState extends State<NervaPanel> {
                               onPressed: () => n.rechazar(v.key),
                               child: Text(nt('t_rechazar'))),
                           ElevatedButton(
-                              onPressed: () => _dialogoTaller(id: v.key),
-                              child: Text(nt('t_agendar'))),
+                              onPressed: () => _nervaDialogoTaller(id: v.key),
+                              child: Text(nt('e_alta'))),
                         ]),
                       )),
-                  const Divider(),
                 ],
-                titulo(nt('t_autorizados')),
-                if (filas.isEmpty)
-                  Text(nt('t_sinTalleres')).marginOnly(bottom: 8),
-                ...filas.map((f) {
-                  final v = f.value;
-                  final detalle = [
-                    'ID ${_idBonito(f.key)}',
-                    if ((v['pais'] ?? '').toString().isNotEmpty) v['pais'],
-                    if (v['idioma'] != null)
-                      kNervaNombreIdioma[v['idioma']] ?? v['idioma'],
-                  ].join(' · ');
-                  return ListTile(
-                    dense: true,
-                    contentPadding: EdgeInsets.zero,
-                    title: Text(v['nombre']?.toString() ?? ''),
-                    subtitle: Text(detalle),
-                    trailing: Row(mainAxisSize: MainAxisSize.min, children: [
-                      TextButton(
-                          onPressed: () {
-                            close();
-                            abrirPestanaChat(sala: 't:${f.key}');
-                          },
-                          child: const Text('Chat')),
-                      TextButton(
-                          onPressed: () => _dialogoTaller(
-                              id: f.key,
-                              nombre: v['nombre']?.toString() ?? '',
-                              pais: v['pais']?.toString() ?? '',
-                              idioma: v['idioma']?.toString()),
-                          child: Text(nt('t_editar'))),
-                      TextButton(
-                          onPressed: () => _confirmarQuitar(
-                              f.key, v['nombre']?.toString() ?? ''),
-                          child: Text(nt('t_quitarAut'),
-                              style: const TextStyle(color: _kRojo))),
-                    ]),
-                  );
-                }),
-                if (rechazados.isNotEmpty) ...[
-                  const Divider(),
-                  titulo(nt('t_rechazados'), color: _kGris),
-                  ...rechazados.map((id) => ListTile(
-                        dense: true,
-                        contentPadding: EdgeInsets.zero,
-                        title: Text('ID ${_idBonito(id)}',
-                            style: const TextStyle(color: _kGris)),
-                        trailing: TextButton(
-                            onPressed: () => _dialogoTaller(id: id),
-                            child: Text(nt('t_agendar'))),
-                      )),
-                ],
-              ],
+              ),
             ),
-          );
-        }),
-        actions: [
-          dialogButton(nt('t_agregar'),
-              onPressed: () => _dialogoTaller(), isOutline: true),
-          dialogButton(nt('t_cerrar'), onPressed: close),
+          titulo(nt('e_registrados')),
+          if (n.agenda.isEmpty)
+            Text(nt('t_sinTalleres')).marginOnly(bottom: 8)
+          else if (filas.isEmpty)
+            Text(nt('e_sinResultados').replaceAll('{q}', q),
+                    style: const TextStyle(color: _kGris))
+                .marginOnly(bottom: 8),
+          ...filas.map((f) {
+            final v = f.value;
+            final visto = n.vistos[f.key];
+            final linea = visto != null && ahora - visto < 75000;
+            final detalle = [
+              'ID ${_idBonito(f.key)}',
+              linea
+                  ? nt('t_enLinea')
+                  : visto == null
+                      ? nt('t_fuera')
+                      : '${nt('t_visto')} ${_haceCuanto(visto)}',
+              if (v['idioma'] != null)
+                kNervaNombreIdioma[v['idioma']] ?? v['idioma'],
+            ].join(' · ');
+            return ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              minLeadingWidth: 14,
+              leading: Container(
+                width: 10,
+                height: 10,
+                margin: const EdgeInsets.only(left: 4, top: 6),
+                decoration: BoxDecoration(
+                    color: linea ? _kVerde : _kGris.withOpacity(0.5),
+                    shape: BoxShape.circle),
+              ),
+              title: Text(v['nombre']?.toString() ?? ''),
+              subtitle: Text(detalle),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                TextButton(
+                    onPressed: () {
+                      cerrar?.call();
+                      connect(context, f.key);
+                    },
+                    child: Text(nt('t_conectar'))),
+                TextButton(
+                    onPressed: () {
+                      cerrar?.call();
+                      abrirPestanaChat(sala: 't:${f.key}');
+                    },
+                    child: const Text('Chat')),
+                TextButton(
+                    onPressed: () => _nervaDialogoTaller(
+                        id: f.key,
+                        nombre: v['nombre']?.toString() ?? '',
+                        idioma: v['idioma']?.toString()),
+                    child: Text(nt('t_editar'))),
+                TextButton(
+                    onPressed: () => _nervaConfirmarQuitar(
+                        f.key, v['nombre']?.toString() ?? ''),
+                    child: Text(nt('t_quitarAut'),
+                        style: const TextStyle(color: _kRojo))),
+              ]),
+            );
+          }),
+          if (rechazados.isNotEmpty) ...[
+            const Divider(),
+            titulo(nt('t_rechazados'), color: _kGris),
+            ...rechazados.map((id) => ListTile(
+                  dense: true,
+                  contentPadding: EdgeInsets.zero,
+                  title: Text('ID ${_idBonito(id)}',
+                      style: const TextStyle(color: _kGris)),
+                  trailing: TextButton(
+                      onPressed: () => _nervaDialogoTaller(id: id),
+                      child: Text(nt('e_alta'))),
+                )),
+          ],
         ],
-        onCancel: close,
       );
     });
   }
+}
 
-  /// Quitarle la autorización a un taller (sale de la agenda: queda bloqueado al instante).
-  void _confirmarQuitar(String id, String nombre) {
-    gFFI.dialogManager.show((setState, close, context) {
-      Future<void> quitar() async {
+/// NERVA DESK: pestaña «Equipos» de la ventana principal del técnico (en lugar de «Dispositivos accesibles», que
+/// pide un servidor Pro). Usa el buscador de arriba (nombre o ID) y se actualiza cada 30 s.
+class NervaEquiposTab extends StatefulWidget {
+  const NervaEquiposTab({Key? key}) : super(key: key);
+
+  @override
+  State<NervaEquiposTab> createState() => _NervaEquiposTabState();
+}
+
+class _NervaEquiposTabState extends State<NervaEquiposTab> {
+  Timer? _reloj;
+
+  @override
+  void initState() {
+    super.initState();
+    NervaDesk.i.cargarAgenda();
+    _reloj = Timer.periodic(
+        const Duration(seconds: 30), (_) => NervaDesk.i.cargarAgenda());
+  }
+
+  @override
+  void dispose() {
+    _reloj?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) => SingleChildScrollView(
+        padding: const EdgeInsets.only(right: 12),
+        child: NervaEquiposLista(filtro: peerSearchText),
+      );
+}
+
+/// Quitarle el alta a un taller (sale de la agenda: queda bloqueado al instante).
+void _nervaConfirmarQuitar(String id, String nombre) {
+  gFFI.dialogManager.show((setState, close, context) {
+    Future<void> quitar() async {
+      close();
+      await NervaDesk.i.agendar(id, '', '', null);
+    }
+
+    return CustomAlertDialog(
+      title: Text(nt('t_quitarAut')),
+      content: Text(nt('t_confQuitar').replaceAll(
+          '{n}', nombre.isEmpty ? 'ID ${_idBonito(id)}' : nombre)),
+      actions: [
+        dialogButton(nt('cancelar'), onPressed: close, isOutline: true),
+        dialogButton(nt('t_quitarAut'), onPressed: quitar),
+      ],
+      onSubmit: quitar,
+      onCancel: close,
+    );
+  });
+}
+
+/// Dar de alta un equipo: solo el nombre del taller (el idioma sale del Windows del taller; sin id, se escribe el ID).
+/// Editar uno registrado: el nombre y el idioma (el país, si tenía, se conserva).
+void _nervaDialogoTaller({String id = '', String nombre = '', String? idioma}) {
+  final n = NervaDesk.i;
+  final cId = TextEditingController(text: _idBonito(id));
+  final cNombre = TextEditingController(text: nombre);
+  var idi = idioma;
+  var error = '';
+  final existente = id.isNotEmpty && n.agenda.containsKey(id);
+  gFFI.dialogManager.show((setState, close, context) {
+    Future<void> guardar() async {
+      final i = cId.text.replaceAll(' ', '');
+      if (!RegExp(r'^\d{6,12}$').hasMatch(i)) {
+        setState(() => error = nt('t_idMal'));
+        return;
+      }
+      if (cNombre.text.trim().isEmpty) {
+        setState(() => error = nt('t_faltaNombre'));
+        return;
+      }
+      final ok = await n.agendar(i, cNombre.text.trim(), null, idi,
+          conIdioma: existente);
+      if (ok) {
         close();
-        await n.agendar(id, '', '', null);
+      } else {
+        setState(() => error = nt('t_noGuardo'));
       }
+    }
 
-      return CustomAlertDialog(
-        title: Text(nt('t_quitarAut')),
-        content: Text(nt('t_confQuitar').replaceAll(
-            '{n}', nombre.isEmpty ? 'ID ${_idBonito(id)}' : nombre)),
-        actions: [
-          dialogButton(nt('cancelar'), onPressed: close, isOutline: true),
-          dialogButton(nt('t_quitarAut'), onPressed: quitar),
-        ],
-        onSubmit: quitar,
-        onCancel: close,
-      );
-    });
-  }
-
-  void _dialogoTaller(
-      {String id = '', String nombre = '', String pais = '', String? idioma}) {
-    final cId = TextEditingController(text: _idBonito(id));
-    final cNombre = TextEditingController(text: nombre);
-    final cPais = TextEditingController(text: pais);
-    var idi = idioma;
-    var error = '';
-    final existente = id.isNotEmpty && n.agenda.containsKey(id);
-    gFFI.dialogManager.show((setState, close, context) {
-      Future<void> guardar() async {
-        final i = cId.text.replaceAll(' ', '');
-        if (!RegExp(r'^\d{6,12}$').hasMatch(i)) {
-          setState(() => error = nt('t_idMal'));
-          return;
-        }
-        if (cNombre.text.trim().isEmpty) {
-          setState(() => error = nt('t_faltaNombre'));
-          return;
-        }
-        final ok =
-            await n.agendar(i, cNombre.text.trim(), cPais.text.trim(), idi);
-        if (ok) {
-          close();
-        } else {
-          setState(() => error = nt('t_noGuardo'));
-        }
-      }
-
-      Future<void> borrar() async {
-        if (await n.agendar(id, '', '', null)) close();
-      }
-
-      return CustomAlertDialog(
-        title: Text(existente ? nt('t_editarTaller') : nt('t_agendarTaller')),
-        content: ConstrainedBox(
-          constraints: const BoxConstraints(minWidth: 420),
-          child: Column(
-            mainAxisSize: MainAxisSize.min,
-            children: [
-              TextField(
-                controller: cId,
-                readOnly: id.isNotEmpty,
-                decoration: InputDecoration(labelText: nt('t_idNerva')),
-              ),
-              TextField(
-                controller: cNombre,
-                autofocus: true,
-                maxLength: 80,
-                decoration: InputDecoration(labelText: nt('t_taller')),
-              ),
-              TextField(
-                controller: cPais,
-                maxLength: 40,
-                decoration: InputDecoration(labelText: nt('t_pais')),
-              ),
+    return CustomAlertDialog(
+      title: Text(existente ? nt('t_editarTaller') : nt('e_altaTitulo')),
+      content: ConstrainedBox(
+        constraints: const BoxConstraints(minWidth: 420),
+        child: Column(
+          mainAxisSize: MainAxisSize.min,
+          children: [
+            TextField(
+              controller: cId,
+              readOnly: id.isNotEmpty,
+              autofocus: id.isEmpty,
+              decoration: InputDecoration(labelText: nt('t_idNerva')),
+            ),
+            TextField(
+              controller: cNombre,
+              autofocus: id.isNotEmpty,
+              maxLength: 80,
+              decoration: InputDecoration(labelText: nt('e_nombre')),
+              onSubmitted: (_) => guardar(),
+            ),
+            if (existente)
               DropdownButtonFormField<String?>(
                 value: idi,
                 decoration: InputDecoration(labelText: nt('t_idiomaTaller')),
@@ -878,22 +975,21 @@ class _NervaPanelState extends State<NervaPanel> {
                 ],
                 onChanged: (v) => setState(() => idi = v),
               ),
-              if (error.isNotEmpty)
-                Text(error, style: const TextStyle(color: _kRojo))
-                    .marginOnly(top: 8),
-            ],
-          ),
+            if (error.isNotEmpty)
+              Text(error, style: const TextStyle(color: _kRojo))
+                  .marginOnly(top: 8),
+          ],
         ),
-        actions: [
-          if (existente)
-            dialogButton(nt('t_borrar'), onPressed: borrar, isOutline: true),
-          dialogButton(nt('cancelar'), onPressed: close, isOutline: true),
-          dialogButton(nt('t_guardar'), onPressed: guardar),
-        ],
-        onCancel: close,
-      );
-    });
-  }
+      ),
+      actions: [
+        dialogButton(nt('cancelar'), onPressed: close, isOutline: true),
+        dialogButton(existente ? nt('t_guardar') : nt('e_alta'),
+            onPressed: guardar),
+      ],
+      onSubmit: guardar,
+      onCancel: close,
+    );
+  });
 }
 
 /// Panel derecho de la ventana principal para los talleres (en lugar del cuadro para conectarse a otro equipo, que es

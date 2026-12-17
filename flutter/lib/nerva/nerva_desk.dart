@@ -1007,9 +1007,57 @@ const Map<String, Map<String, String>> _textos = {
     'fr': 'Voir',
     'en': 'Review'
   },
+  'e_registrados': {
+    'es': 'Equipos registrados',
+    'it': 'Dispositivi registrati',
+    'fr': 'Appareils enregistrés',
+    'en': 'Registered devices'
+  },
+  'e_alta': {
+    'es': 'Dar de alta',
+    'it': 'Registra',
+    'fr': 'Enregistrer',
+    'en': 'Register'
+  },
+  'e_altaTitulo': {
+    'es': 'Dar de alta el equipo',
+    'it': 'Registra il dispositivo',
+    'fr': 'Enregistrer l’appareil',
+    'en': 'Register the device'
+  },
+  'e_nombre': {
+    'es': 'Nombre del taller',
+    'it': 'Nome dell’officina',
+    'fr': 'Nom de l’atelier',
+    'en': 'Workshop name'
+  },
+  'e_sinResultados': {
+    'es': 'Nada coincide con «{q}».',
+    'it': 'Nessun risultato per «{q}».',
+    'fr': 'Aucun résultat pour « {q} ».',
+    'en': 'Nothing matches “{q}”.'
+  },
+  'c_buscar': {
+    'es': 'Buscar taller, ID o VIN',
+    'it': 'Cerca officina, ID o VIN',
+    'fr': 'Chercher atelier, ID ou VIN',
+    'en': 'Search workshop, ID or VIN'
+  },
+  'c_sinMensajes': {
+    'es': 'Sin mensajes',
+    'it': 'Nessun messaggio',
+    'fr': 'Aucun message',
+    'en': 'No messages'
+  },
+  'g_todos': {
+    'es': 'Técnicos de Nerva',
+    'it': 'Tecnici Nerva',
+    'fr': 'Techniciens Nerva',
+    'en': 'Nerva technicians'
+  },
   't_ayudaPend': {
-    'es': 'Autorizalo con el nombre del taller para que pueda pedir asistencia y chatear. Igual te podés conectar antes, para ayudar con la instalación.',
-    'it': 'Autorizzalo con il nome dell’officina perché possa richiedere assistenza e chattare. Puoi comunque collegarti prima, per aiutare con l’installazione.',
+    'es': 'Dalo de alta con el nombre del taller para que pueda pedir asistencia y chatear. Igual te podés conectar antes, para ayudar con la instalación.',
+    'it': 'Registralo con il nome dell’officina perché possa richiedere assistenza e chattare. Puoi comunque collegarti prima, per aiutare con l’installazione.',
     'fr': 'Autorisez-le avec le nom de l’atelier pour qu’il puisse demander de l’assistance et discuter. Vous pouvez quand même vous connecter avant, pour aider à l’installation.',
     'en': 'Authorize it with the workshop name so it can request assistance and chat. You can still connect before that, to help with the installation.'
   },
@@ -1392,16 +1440,17 @@ class NervaDesk {
     return false;
   }
 
-  /// Agenda (o borra, con nombre vacío) un taller por su ID.
-  Future<bool> agendar(
-      String id, String nombre, String pais, String? idioma) async {
+  /// Agenda (= da de alta) o borra (con nombre vacío) un taller por su ID. pais null: conserva el que tenía;
+  /// conIdioma false: conserva el idioma (el alta es solo con el nombre).
+  Future<bool> agendar(String id, String nombre, String? pais, String? idioma,
+      {bool conIdioma = true}) async {
     try {
       final r = await _req('POST', '/api/tecnico/agenda',
           cuerpo: {
             'id': id.replaceAll(' ', ''),
             'nombre': nombre,
-            'pais': pais,
-            'idioma': idioma
+            if (pais != null) 'pais': pais,
+            if (conIdioma) 'idioma': idioma
           },
           tecnico: true);
       if (r.statusCode == 200) {

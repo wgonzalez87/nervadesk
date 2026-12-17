@@ -4,7 +4,6 @@ import 'package:bot_toast/bot_toast.dart';
 import 'package:flutter/material.dart';
 import 'package:flutter_hbb/common/widgets/address_book.dart';
 import 'package:flutter_hbb/common/widgets/dialog.dart';
-import 'package:flutter_hbb/common/widgets/my_group.dart';
 import 'package:flutter_hbb/common/widgets/peers_view.dart';
 import 'package:flutter_hbb/common/widgets/peer_card.dart';
 import 'package:flutter_hbb/consts.dart';
@@ -25,6 +24,33 @@ import 'package:url_launcher/url_launcher_string.dart';
 
 import '../../common.dart';
 import '../../models/platform_model.dart';
+import '../../nerva/nerva_desk.dart' show NervaDesk;
+import '../../nerva/nerva_panel.dart' show NervaEquiposTab;
+
+// NERVA DESK: la pestaña «Equipos» muestra cuántos esperan el alta (se redibuja: va dentro de un Obx)
+Widget _nervaConAviso(int tab, Widget icono) {
+  if (tab != PeerTabIndex.group.index) return icono;
+  final n = NervaDesk.i.equiposPendientes.value;
+  if (n <= 0) return icono;
+  return Stack(clipBehavior: Clip.none, children: [
+    icono,
+    Positioned(
+      right: -7,
+      top: -5,
+      child: Container(
+        padding: const EdgeInsets.symmetric(horizontal: 4),
+        constraints: const BoxConstraints(minWidth: 15, minHeight: 15),
+        alignment: Alignment.center,
+        decoration: BoxDecoration(
+            color: const Color(0xFFD29922),
+            borderRadius: BorderRadius.circular(8)),
+        child: Text('$n',
+            style: const TextStyle(
+                color: Colors.white, fontSize: 10, height: 1.1)),
+      ),
+    ),
+  ]);
+}
 
 class PeerTabPage extends StatefulWidget {
   const PeerTabPage({Key? key}) : super(key: key);
@@ -61,12 +87,9 @@ class _PeerTabPageState extends State<PeerTabPage>
         ({dynamic hint}) => gFFI.abModel.pullAb(
             force: hint == null ? ForcePullAb.listAndCurrent : null,
             quiet: false)),
-    _TabEntry(
-      MyGroup(
-        menuPadding: _menuPadding(),
-      ),
-      ({dynamic hint}) => gFFI.groupModel.pull(force: hint == null),
-    ),
+    // NERVA DESK: «Equipos» (los registrados y los que esperan el alta) en lugar de «Dispositivos accesibles»
+    _TabEntry(const NervaEquiposTab(),
+        ({dynamic hint}) => NervaDesk.i.cargarAgenda()),
   ];
   RelativeRect? mobileTabContextMenuPos;
 
@@ -170,7 +193,8 @@ class _PeerTabPageState extends State<PeerTabPage>
                         decoration: (hover.value
                             ? (selected ? decoBorder : deco)
                             : (selected ? decoBorder : null)),
-                        child: Icon(model.tabIcon(t), color: color)
+                        child: _nervaConAviso(
+                                t, Icon(model.tabIcon(t), color: color))
                             .paddingSymmetric(horizontal: 4),
                       ).paddingSymmetric(horizontal: 4),
                       onTap: isOptionFixed(kOptionPeerTabIndex)
@@ -584,9 +608,13 @@ class _PeerTabPageState extends State<PeerTabPage>
         offstage: model.currentTabCachedPeers.isEmpty,
         child: _createMultiSelection(),
       ),
-      _createPeerViewTypeSwitch(context),
       Offstage(
-        offstage: model.currentTab == PeerTabIndex.recent.index,
+        offstage: model.currentTab == PeerTabIndex.group.index, // NERVA DESK
+        child: _createPeerViewTypeSwitch(context),
+      ),
+      Offstage(
+        offstage: model.currentTab == PeerTabIndex.recent.index ||
+            model.currentTab == PeerTabIndex.group.index, // NERVA DESK
         child: PeerSortDropdown(),
       ),
       Offstage(
