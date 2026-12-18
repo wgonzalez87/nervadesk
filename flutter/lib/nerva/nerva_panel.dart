@@ -19,6 +19,21 @@ const Color _kGris = Color(0xFF8B949E);
 const Color _kRojo = Color(0xFFE5534B);
 const Color _kAzul = Color(0xFF008ACE);
 
+/// Subtítulo de un equipo con la versión de NervaDesk que tiene (en ámbar si no es la publicada).
+Widget _detalleConVersion(String detalle, int? version, int estable) {
+  if (version == null || version <= 0) return Text(detalle);
+  final vieja = estable > 0 && version < estable;
+  return Text.rich(TextSpan(children: [
+    TextSpan(text: '$detalle · '),
+    TextSpan(
+        text: nt('e_version').replaceAll('{v}', '$version') +
+            (vieja ? ' (${nt('e_desactualizada')})' : ''),
+        style: vieja
+            ? const TextStyle(color: _kAmbar, fontWeight: FontWeight.w600)
+            : null),
+  ]));
+}
+
 Color _colorEstado(String e) {
   if (e == 'disponible') return _kVerde;
   if (e == 'ocupado') return _kAmbar;
@@ -758,8 +773,10 @@ class NervaEquiposLista extends StatelessWidget {
                         leading: const Icon(Icons.lock_clock_outlined,
                             color: _kAmbar, size: 20),
                         title: Text('ID ${_idBonito(v.key)}'),
-                        subtitle:
-                            Text('${nt('t_visto')} ${_haceCuanto(v.value)}'),
+                        subtitle: _detalleConVersion(
+                            '${nt('t_visto')} ${_haceCuanto(v.value)}',
+                            n.versionesEquipos[v.key],
+                            n.versionEstable.value),
                         trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                           TextButton(
                               onPressed: () {
@@ -812,7 +829,8 @@ class NervaEquiposLista extends StatelessWidget {
                     shape: BoxShape.circle),
               ),
               title: Text(v['nombre']?.toString() ?? ''),
-              subtitle: Text(detalle),
+              subtitle: _detalleConVersion(detalle, n.versionesEquipos[f.key],
+                  n.versionEstable.value),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
                 TextButton(
                     onPressed: () {

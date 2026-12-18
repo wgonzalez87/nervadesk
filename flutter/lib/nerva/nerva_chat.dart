@@ -1127,6 +1127,16 @@ void dialogoGarantia() {
           children: [
             Text(nt('g_ayuda')),
             const SizedBox(height: 10),
+            Container(
+              width: double.infinity,
+              padding: const EdgeInsets.fromLTRB(10, 8, 10, 8),
+              decoration: BoxDecoration(
+                  color: _kAmbar.withOpacity(0.08),
+                  border: const Border(
+                      left: BorderSide(color: _kAmbar, width: 3))),
+              child: Text(nt('g_requisitos')),
+            ),
+            const SizedBox(height: 10),
             TextField(
               controller: ctrl,
               autofocus: true,
@@ -1887,7 +1897,9 @@ class _ConversacionState extends State<_Conversacion> {
       if (ms.isEmpty) {
         String t;
         if (!c.esTecnico) {
-          t = esGarantiaTaller ? nt('g_vacia') : nt('chatAyuda');
+          t = esGarantiaTaller
+              ? '${nt('g_requisitos')}\n\n${nt('g_vacia')}'
+              : nt('chatAyuda');
         } else if (esTaller && c.conChat[sala] == false) {
           t = nt('t_sinChat');
         } else {

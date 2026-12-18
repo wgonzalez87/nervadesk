@@ -895,6 +895,28 @@ const Map<String, Map<String, String>> _textos = {
     'en':
         'Upload the photos and videos for this warranty claim with the paper clip or by dragging them here. They are saved in the VIN folder.'
   },
+  'g_requisitos': {
+    'es':
+        'Para tramitar la garantía envíe:\n• Descripción de la incidencia\n• Kilómetros de la moto\n• Fotos o videos del problema',
+    'it':
+        'Per gestire la garanzia invii:\n• Descrizione del problema\n• Chilometri della moto\n• Foto o video del problema',
+    'fr':
+        'Pour traiter la garantie, envoyez :\n• Description de l’incident\n• Kilométrage de la moto\n• Photos ou vidéos du problème',
+    'en':
+        'To process the warranty claim, send:\n• Description of the issue\n• Motorcycle mileage (km)\n• Photos or videos of the problem'
+  },
+  'e_version': {
+    'es': 'Versión {v}',
+    'it': 'Versione {v}',
+    'fr': 'Version {v}',
+    'en': 'Version {v}'
+  },
+  'e_desactualizada': {
+    'es': 'sin actualizar',
+    'it': 'da aggiornare',
+    'fr': 'à mettre à jour',
+    'en': 'needs update'
+  },
   'g_error': {
     'es': 'No se pudo abrir la garantía. Pruebe de nuevo.',
     'it': 'Impossibile aprire la garanzia. Riprovi.',
@@ -1144,6 +1166,8 @@ class NervaDesk {
   final vistos = <String, int>{}.obs;
   final rechazados = <String, Map<String, dynamic>>{}.obs;
   final equiposPendientes = 0.obs; // equipos que esperan autorización
+  final versionesEquipos = <String, int>{}.obs; // id -> versión de NervaDesk que tiene (la anota la central)
+  final versionEstable = 0.obs; // versión publicada para todos
   final pendientes = 0.obs;
   // los demás técnicos con su estado [{usuario, nombre, pais, estado}] (tarjeta del técnico)
   final equipoTec = <Map<String, dynamic>>[].obs;
@@ -1438,6 +1462,10 @@ class NervaDesk {
       final rc = (j['rechazados'] as Map?) ?? {};
       rechazados.assignAll(rc.map((k, x) => MapEntry(
           k.toString(), x is Map ? Map<String, dynamic>.from(x) : <String, dynamic>{})));
+      final vs = (j['versiones'] as Map?) ?? {};
+      versionesEquipos.assignAll(vs.map(
+          (k, x) => MapEntry(k.toString(), x is num ? x.toInt() : 0)));
+      versionEstable.value = (j['estable'] as num?)?.toInt() ?? 0;
       // los pendientes (vistos en 30 días, sin autorizar ni rechazar), como los cuenta la central
       final limite = DateTime.now()
           .subtract(const Duration(days: 30))
