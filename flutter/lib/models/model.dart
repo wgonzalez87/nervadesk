@@ -4390,6 +4390,10 @@ class FFI {
 
   /// Close the remote session.
   Future<void> close({bool closeSession = true}) async {
+    // NERVA DESK: fin de la asistencia (solo si se llegó a ver la pantalla del taller)
+    if (!closed && connType == ConnType.defaultConn && imageModel.image != null && id.isNotEmpty) {
+      NervaDesk.i.avisarFinSesion(id);
+    }
     closed = true;
     if (isWeb) {
       platformFFI.clearVideoFrameCallback();

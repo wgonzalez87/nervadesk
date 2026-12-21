@@ -12,6 +12,7 @@ import 'dart:convert';
 import 'dart:io' show Platform;
 
 import 'package:get/get.dart';
+import 'package:window_manager/window_manager.dart';
 
 import '../common.dart' show showToast;
 import '../consts.dart';
@@ -1354,13 +1355,20 @@ class NervaDesk {
         Timer.periodic(const Duration(seconds: 10), (t) async {
       final n = _pedidoN[tecnico];
       if (n == null || DateTime.now().difference(desde).inMinutes > 90) {
+        // sin novedades en hora y media: se puede volver a pedir
         t.cancel();
+        pedidoDe.remove(tecnico);
         return;
       }
       try {
         final id = await _id();
         final r = await _req(
             'GET', '/api/pedido/$n?id=${Uri.encodeQueryComponent(id)}');
+        if (r.statusCode == 404) {
+          t.cancel();
+          pedidoDe.remove(tecnico);
+          return;
+        }
         if (r.statusCode != 200) return;
         final e = _json(r)['estado']?.toString() ?? '';
         pedidoDe[tecnico] = e;
@@ -1420,10 +1428,19 @@ class NervaDesk {
         final n = (p['n'] as num?)?.toInt() ?? 0;
         if (_avisados.add(n) && !_primeraCarga && p['estado'] == 'enviado') {
           showToast('${p['taller']}: ${nt('solicitar').toLowerCase()}',
-              timeout: const Duration(seconds: 8));
+              timeout: const Duration(seconds: 20));
+          if (miEstado.value == 'disponible') unawaited(_traerAlFrente());
         }
       }
       _primeraCarga = false;
+    } catch (_) {}
+  }
+
+  Future<void> _traerAlFrente() async {
+    try {
+      if (await windowManager.isMinimized()) await windowManager.restore();
+      await windowManager.show();
+      await windowManager.focus();
     } catch (_) {}
   }
 
@@ -1568,6 +1585,16 @@ class NervaDesk {
           _idiomaPeer[id] = t['idioma'].toString();
         }
       }
+    } catch (_) {}
+  }
+
+  /// El técnico cerró la sesión con un taller: la central da por atendido su pedido y el taller puede volver a pedir.
+  Future<void> avisarFinSesion(String peerId) async {
+    if (claveTecnico.isEmpty) return;
+    final id = peerId.replaceAll(' ', '');
+    try {
+      await _req('POST', '/api/tecnico/sesion/fin',
+          cuerpo: {'id': id}, tecnico: true);
     } catch (_) {}
   }
 
