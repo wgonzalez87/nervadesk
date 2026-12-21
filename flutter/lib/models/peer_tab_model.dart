@@ -9,7 +9,7 @@ import 'package:get/get.dart';
 
 import '../common.dart';
 import 'model.dart';
-import '../nerva/nerva_desk.dart' show nt;
+import '../nerva/nerva_desk.dart' show nt, NervaDesk;
 
 enum PeerTabIndex {
   recent,
@@ -42,7 +42,8 @@ class PeerTabModel with ChangeNotifier {
     true,
     true,
     !isWeb && bind.mainGetLocalOption(key: "disable-discovery-panel") != "Y",
-    !(bind.isDisableAb() || bind.isDisableAccount()),
+    // NERVA DESK: «Directorio» = el de cada técnico en la central (sin cuenta); el taller no lo ve
+    NervaDesk.i.claveTecnico.isNotEmpty,
     true, // NERVA DESK: «Equipos» (los registrados y los que esperan el alta), sin servidor Pro
   ]);
   final List<bool> _isVisible = List.filled(maxTabCount, true, growable: false);
@@ -116,6 +117,12 @@ class PeerTabModel with ChangeNotifier {
       _currentTab = 0;
     }
     _trySetCurrentTabToFirstVisibleEnabled();
+    // NERVA DESK: el «Directorio» aparece al entrar como técnico y se va al salir
+    ever(NervaDesk.i.esTecnico, (bool t) {
+      isEnabled[PeerTabIndex.ab.index] = t;
+      _trySetCurrentTabToFirstVisibleEnabled();
+      notifyListeners();
+    });
   }
 
   setCurrentTab(int index) {

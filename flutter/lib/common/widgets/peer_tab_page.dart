@@ -11,7 +11,6 @@ import 'package:flutter_hbb/desktop/widgets/popup_menu.dart';
 import 'package:flutter_hbb/desktop/widgets/material_mod_popup_menu.dart'
     as mod_menu;
 import 'package:flutter_hbb/desktop/widgets/tabbar_widget.dart';
-import 'package:flutter_hbb/models/ab_model.dart';
 import 'package:flutter_hbb/models/peer_model.dart';
 
 import 'package:flutter_hbb/models/peer_tab_model.dart';
@@ -25,7 +24,7 @@ import 'package:url_launcher/url_launcher_string.dart';
 import '../../common.dart';
 import '../../models/platform_model.dart';
 import '../../nerva/nerva_desk.dart' show NervaDesk;
-import '../../nerva/nerva_panel.dart' show NervaEquiposTab;
+import '../../nerva/nerva_panel.dart' show NervaEquiposTab, NervaDirectorioTab;
 
 // NERVA DESK: la pestaña «Equipos» muestra cuántos esperan el alta (se redibuja: va dentro de un Obx)
 Widget _nervaConAviso(int tab, Widget icono) {
@@ -80,13 +79,9 @@ class _PeerTabPageState extends State<PeerTabPage>
     _TabEntry(DiscoveredPeersView(
       menuPadding: _menuPadding(),
     )),
-    _TabEntry(
-        AddressBook(
-          menuPadding: _menuPadding(),
-        ),
-        ({dynamic hint}) => gFFI.abModel.pullAb(
-            force: hint == null ? ForcePullAb.listAndCurrent : null,
-            quiet: false)),
+    // NERVA DESK: «Directorio» del técnico (en la central) en lugar de la libreta de RustDesk, que pide una cuenta
+    _TabEntry(const NervaDirectorioTab(),
+        ({dynamic hint}) => NervaDesk.i.cargarAgenda()),
     // NERVA DESK: «Equipos» (los registrados y los que esperan el alta) en lugar de «Dispositivos accesibles»
     _TabEntry(const NervaEquiposTab(),
         ({dynamic hint}) => NervaDesk.i.cargarAgenda()),
@@ -609,22 +604,21 @@ class _PeerTabPageState extends State<PeerTabPage>
         child: _createMultiSelection(),
       ),
       Offstage(
-        offstage: model.currentTab == PeerTabIndex.group.index, // NERVA DESK
+        offstage: model.currentTab == PeerTabIndex.group.index ||
+            model.currentTab == PeerTabIndex.ab.index, // NERVA DESK
         child: _createPeerViewTypeSwitch(context),
       ),
       Offstage(
         offstage: model.currentTab == PeerTabIndex.recent.index ||
-            model.currentTab == PeerTabIndex.group.index, // NERVA DESK
+            model.currentTab == PeerTabIndex.group.index ||
+            model.currentTab == PeerTabIndex.ab.index, // NERVA DESK
         child: PeerSortDropdown(),
       ),
       Offstage(
         offstage: !_showWebConsole(model),
         child: _openWebConsole(),
       ),
-      Offstage(
-        offstage: model.currentTab != PeerTabIndex.ab.index,
-        child: _toggleTags(),
-      ),
+      const Offstage(), // NERVA DESK: el Directorio no tiene etiquetas
     ];
   }
 
@@ -684,9 +678,11 @@ class _PeerTabPageState extends State<PeerTabPage>
     ];
     final List<Widget> dynamicActions = [
       if (model.currentTabCachedPeers.isNotEmpty) _createMultiSelection(),
-      if (model.currentTab != PeerTabIndex.recent.index) PeerSortDropdown(),
+      if (model.currentTab != PeerTabIndex.recent.index &&
+          model.currentTab != PeerTabIndex.ab.index &&
+          model.currentTab != PeerTabIndex.group.index) // NERVA DESK
+        PeerSortDropdown(),
       if (_showWebConsole(model)) _openWebConsole(),
-      if (model.currentTab == PeerTabIndex.ab.index) _toggleTags()
     ];
     final rightWidth = availableWidth -
         searchWidth -

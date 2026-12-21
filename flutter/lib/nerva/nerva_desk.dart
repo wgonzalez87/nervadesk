@@ -1079,6 +1079,30 @@ const Map<String, Map<String, String>> _textos = {
     'fr': 'Nom de l’atelier',
     'en': 'Workshop name'
   },
+  'd_agendar': {
+    'es': 'Agendar',
+    'it': 'Aggiungi alla rubrica',
+    'fr': 'Ajouter au carnet',
+    'en': 'Add to address book'
+  },
+  'd_agendado': {
+    'es': 'Agendado',
+    'it': 'In rubrica',
+    'fr': 'Dans le carnet',
+    'en': 'In address book'
+  },
+  'd_quitar': {
+    'es': 'Quitar del directorio',
+    'it': 'Togli dalla rubrica',
+    'fr': 'Retirer du carnet',
+    'en': 'Remove from address book'
+  },
+  'd_vacio': {
+    'es': 'Tu directorio está vacío. En la pestaña «{e}» tocá «Agendar» en los talleres con los que trabajás.',
+    'it': 'La tua rubrica è vuota. Nella scheda «{e}» tocca «Aggiungi alla rubrica» sulle officine con cui lavori.',
+    'fr': 'Votre carnet est vide. Dans l’onglet « {e} », touchez « Ajouter au carnet » sur les ateliers avec lesquels vous travaillez.',
+    'en': 'Your address book is empty. In the “{e}” tab, tap “Add to address book” on the workshops you work with.'
+  },
   'e_sinResultados': {
     'es': 'Nada coincide con «{q}».',
     'it': 'Nessun risultato per «{q}».',
@@ -1169,6 +1193,7 @@ class NervaDesk {
   final equiposPendientes = 0.obs; // equipos que esperan autorización
   final versionesEquipos = <String, int>{}.obs; // id -> versión de NervaDesk que tiene (la anota la central)
   final versionEstable = 0.obs; // versión publicada para todos
+  final directorio = <String>[].obs; // IDs que este técnico agendó (pestaña «Directorio»)
   final pendientes = 0.obs;
   // los demás técnicos con su estado [{usuario, nombre, pais, estado}] (tarjeta del técnico)
   final equipoTec = <Map<String, dynamic>>[].obs;
@@ -1483,6 +1508,11 @@ class NervaDesk {
       versionesEquipos.assignAll(vs.map(
           (k, x) => MapEntry(k.toString(), x is num ? x.toInt() : 0)));
       versionEstable.value = (j['estable'] as num?)?.toInt() ?? 0;
+      final dir = j['directorio'];
+      if (dir is List) {
+        final l = dir.map((e) => e.toString()).toList();
+        if (jsonEncode(l) != jsonEncode(directorio.toList())) directorio.assignAll(l);
+      }
       // los pendientes (vistos en 30 días, sin autorizar ni rechazar), como los cuenta la central
       final limite = DateTime.now()
           .subtract(const Duration(days: 30))
@@ -1529,6 +1559,24 @@ class NervaDesk {
         return true;
       }
     } catch (_) {}
+    return false;
+  }
+
+  /// Agendar un equipo en el directorio de este técnico (o quitarlo). No cambia su autorización.
+  Future<bool> cambiarDirectorio(String id, {bool quitar = false}) async {
+    try {
+      final r = await _req('POST', '/api/tecnico/directorio',
+          cuerpo: {'id': id.replaceAll(' ', ''), 'quitar': quitar},
+          tecnico: true);
+      if (r.statusCode == 200) {
+        final l = ((_json(r)['directorio'] as List?) ?? [])
+            .map((e) => e.toString())
+            .toList();
+        directorio.assignAll(l);
+        return true;
+      }
+    } catch (_) {}
+    showToast(nt('t_noGuardo'));
     return false;
   }
 

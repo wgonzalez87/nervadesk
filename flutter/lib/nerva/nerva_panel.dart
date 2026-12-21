@@ -832,6 +832,7 @@ class NervaEquiposLista extends StatelessWidget {
               subtitle: _detalleConVersion(detalle, n.versionesEquipos[f.key],
                   n.versionEstable.value),
               trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                _botonDirectorio(f.key),
                 TextButton(
                     onPressed: () {
                       cerrar?.call();
@@ -908,6 +909,131 @@ class _NervaEquiposTabState extends State<NervaEquiposTab> {
         padding: const EdgeInsets.only(right: 12),
         child: NervaEquiposLista(filtro: peerSearchText),
       );
+}
+
+/// «Agendar» un equipo en el Directorio del técnico; si ya está, «Agendado» (tocarlo lo quita del directorio).
+Widget _botonDirectorio(String id) {
+  final n = NervaDesk.i;
+  final esta = n.directorio.contains(id);
+  return Tooltip(
+    message: esta ? nt('d_quitar') : nt('d_agendar'),
+    child: TextButton.icon(
+      onPressed: () => n.cambiarDirectorio(id, quitar: esta),
+      icon: Icon(esta ? Icons.bookmark_added : Icons.bookmark_add_outlined,
+          size: 18),
+      label: Text(esta ? nt('d_agendado') : nt('d_agendar')),
+    ),
+  );
+}
+
+/// NERVA DESK: pestaña «Directorio» del técnico: los equipos que agendó desde «Equipos» (cada técnico el suyo, en
+/// la central; sin la cuenta de RustDesk). Usa el buscador de arriba (nombre o ID) y se actualiza cada 30 s.
+class NervaDirectorioTab extends StatefulWidget {
+  const NervaDirectorioTab({Key? key}) : super(key: key);
+
+  @override
+  State<NervaDirectorioTab> createState() => _NervaDirectorioTabState();
+}
+
+class _NervaDirectorioTabState extends State<NervaDirectorioTab> {
+  Timer? _reloj;
+
+  @override
+  void initState() {
+    super.initState();
+    NervaDesk.i.cargarAgenda();
+    _reloj = Timer.periodic(
+        const Duration(seconds: 30), (_) => NervaDesk.i.cargarAgenda());
+  }
+
+  @override
+  void dispose() {
+    _reloj?.cancel();
+    super.dispose();
+  }
+
+  @override
+  Widget build(BuildContext context) {
+    final n = NervaDesk.i;
+    return SingleChildScrollView(
+      padding: const EdgeInsets.only(right: 12),
+      child: Obx(() {
+        final q = peerSearchText.value.trim().toLowerCase();
+        final qId = q.replaceAll(' ', '');
+        final ahora = DateTime.now().millisecondsSinceEpoch;
+        // solo los que siguen autorizados (si a uno le quitan el alta, sale; si vuelve, reaparece)
+        final ids = n.directorio.where((id) => n.agenda.containsKey(id)).toList();
+        String nombre(String id) => n.agenda[id]?['nombre']?.toString() ?? '';
+        final filas = ids
+            .where((id) =>
+                q.isEmpty ||
+                nombre(id).toLowerCase().contains(q) ||
+                (qId.isNotEmpty && id.contains(qId)))
+            .toList()
+          ..sort((a, b) =>
+              nombre(a).toLowerCase().compareTo(nombre(b).toLowerCase()));
+        if (ids.isEmpty) {
+          return Text(nt('d_vacio').replaceAll('{e}', nt('t_agenda')),
+                  style: const TextStyle(color: _kGris))
+              .marginOnly(top: 8);
+        }
+        if (filas.isEmpty) {
+          return Text(nt('e_sinResultados').replaceAll('{q}', q),
+                  style: const TextStyle(color: _kGris))
+              .marginOnly(top: 8);
+        }
+        return Column(
+          crossAxisAlignment: CrossAxisAlignment.start,
+          children: filas.map((id) {
+            final v = n.agenda[id] ?? const {};
+            final visto = n.vistos[id];
+            final linea = visto != null && ahora - visto < 75000;
+            final detalle = [
+              'ID ${_idBonito(id)}',
+              linea
+                  ? nt('t_enLinea')
+                  : visto == null
+                      ? nt('t_fuera')
+                      : '${nt('t_visto')} ${_haceCuanto(visto)}',
+              if (v['idioma'] != null)
+                kNervaNombreIdioma[v['idioma']] ?? v['idioma'],
+            ].join(' · ');
+            return ListTile(
+              dense: true,
+              contentPadding: EdgeInsets.zero,
+              minLeadingWidth: 14,
+              leading: Container(
+                width: 10,
+                height: 10,
+                margin: const EdgeInsets.only(left: 4, top: 6),
+                decoration: BoxDecoration(
+                    color: linea ? _kVerde : _kGris.withOpacity(0.5),
+                    shape: BoxShape.circle),
+              ),
+              title: Text(nombre(id)),
+              subtitle: _detalleConVersion(
+                  detalle, n.versionesEquipos[id], n.versionEstable.value),
+              onTap: () => connect(context, id),
+              trailing: Row(mainAxisSize: MainAxisSize.min, children: [
+                TextButton(
+                    onPressed: () => abrirPestanaChat(sala: 't:$id'),
+                    child: const Text('Chat')),
+                IconButton(
+                    tooltip: nt('d_quitar'),
+                    onPressed: () => n.cambiarDirectorio(id, quitar: true),
+                    icon: const Icon(Icons.bookmark_remove_outlined,
+                        size: 20, color: _kGris)),
+                ElevatedButton(
+                        onPressed: () => connect(context, id),
+                        child: Text(nt('t_conectar')))
+                    .marginOnly(left: 4),
+              ]),
+            );
+          }).toList(),
+        );
+      }),
+    );
+  }
 }
 
 /// Quitarle el alta a un taller (sale de la agenda: queda bloqueado al instante).
