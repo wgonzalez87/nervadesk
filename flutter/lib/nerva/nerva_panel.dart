@@ -911,6 +911,105 @@ class _NervaEquiposTabState extends State<NervaEquiposTab> {
       );
 }
 
+/// NERVA DESK: barra lateral del técnico, debajo de su tarjeta: cada solicitud de asistencia que espera (nueva o
+/// vista), grande, con Conectar, Chat y Marcar atendido. Al conectarse sale de la lista (la central solo manda las
+/// que esperan). Sin solicitudes (o en un taller) no ocupa nada.
+class NervaPedidosLateral extends StatelessWidget {
+  const NervaPedidosLateral({Key? key}) : super(key: key);
+
+  @override
+  Widget build(BuildContext context) {
+    final n = NervaDesk.i;
+    return Obx(() {
+      if (!n.esTecnico.value) return const SizedBox.shrink();
+      final lista = n.pedidos
+          .where((p) => p['estado'] == 'enviado' || p['estado'] == 'visto')
+          .toList();
+      if (lista.isEmpty) return const SizedBox.shrink();
+      return ListView(
+        padding: const EdgeInsets.fromLTRB(16, 4, 16, 12),
+        children: [
+          Row(children: [
+            const Icon(Icons.notifications_active, size: 18, color: _kAmbar),
+            const SizedBox(width: 6),
+            Expanded(
+              child: Text('${nt('t_pedidosTitulo')} (${lista.length})',
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontWeight: FontWeight.w600, color: _kAmbar)),
+            ),
+          ]).marginOnly(bottom: 8),
+          ...lista.map((p) => _tarjetaPedido(context, p)),
+        ],
+      );
+    });
+  }
+
+  Widget _tarjetaPedido(BuildContext context, Map<String, dynamic> p) {
+    final n = NervaDesk.i;
+    final id = p['id']?.toString() ?? '';
+    final num_ = (p['n'] as num?)?.toInt() ?? 0;
+    final taller = p['taller']?.toString() ?? '';
+    final mensaje = p['mensaje']?.toString() ?? '';
+    final nuevo = p['estado'] == 'enviado';
+    return Container(
+      margin: const EdgeInsets.only(bottom: 10),
+      padding: const EdgeInsets.fromLTRB(12, 10, 12, 8),
+      decoration: BoxDecoration(
+        color: _kAmbar.withOpacity(nuevo ? 0.14 : 0.07),
+        border: Border.all(color: _kAmbar, width: nuevo ? 1.6 : 1),
+        borderRadius: BorderRadius.circular(8),
+      ),
+      child: Column(
+        crossAxisAlignment: CrossAxisAlignment.start,
+        children: [
+          Row(children: [
+            Expanded(
+              child: Text(nt('t_pideAsistencia'),
+                  style: const TextStyle(fontSize: 12, color: _kAmbar)),
+            ),
+            Text(_haceCuanto(p['creado']),
+                style: const TextStyle(fontSize: 12, color: _kGris)),
+          ]),
+          Text(taller.isEmpty ? 'ID ${_idBonito(id)}' : taller,
+                  maxLines: 2,
+                  overflow: TextOverflow.ellipsis,
+                  style: const TextStyle(
+                      fontSize: 17, fontWeight: FontWeight.w700))
+              .marginOnly(top: 2),
+          Text('ID ${_idBonito(id)}',
+              style: const TextStyle(fontSize: 12, color: _kGris)),
+          if (mensaje.isNotEmpty)
+            Text('«$mensaje»', maxLines: 3, overflow: TextOverflow.ellipsis)
+                .marginOnly(top: 4),
+          const SizedBox(height: 8),
+          SizedBox(
+            width: double.infinity,
+            child: ElevatedButton.icon(
+              onPressed: () {
+                n.marcar(num_, 'conectando');
+                connect(context, id);
+              },
+              icon: const Icon(Icons.desktop_windows_outlined, size: 16),
+              label: Text(nt('t_conectar')),
+            ),
+          ),
+          Row(children: [
+            TextButton(
+                onPressed: () => abrirPestanaChat(sala: 't:$id'),
+                child: const Text('Chat')),
+            const Spacer(),
+            TextButton(
+                onPressed: () => n.marcar(num_, 'atendido'),
+                child: Text(nt('t_marcarAtendido'),
+                    style: const TextStyle(fontSize: 12, color: _kGris))),
+          ]),
+        ],
+      ),
+    );
+  }
+}
+
 /// «Agendar» un equipo en el Directorio del técnico; si ya está, «Agendado» (tocarlo lo quita del directorio).
 Widget _botonDirectorio(String id) {
   final n = NervaDesk.i;

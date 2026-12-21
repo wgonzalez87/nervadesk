@@ -146,7 +146,8 @@ class _DesktopHomePageState extends State<DesktopHomePage>
                     children: children,
                   ),
                 ),
-                Expanded(child: Container())
+                // NERVA DESK: en el espacio libre, las solicitudes de asistencia que esperan al técnico
+                const Expanded(child: NervaPedidosLateral())
               ],
             ),
             if (isOutgoingOnly)

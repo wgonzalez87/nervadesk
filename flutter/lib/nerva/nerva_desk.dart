@@ -456,6 +456,12 @@ const Map<String, Map<String, String>> _textos = {
     'fr': 'Autoriser',
     'en': 'Authorize'
   },
+  't_pideAsistencia': {
+    'es': 'Pide asistencia',
+    'it': 'Chiede assistenza',
+    'fr': 'Demande de l\'assistance',
+    'en': 'Requests assistance'
+  },
   't_marcarAtendido': {
     'es': 'Marcar atendido',
     'it': 'Segna come gestita',
