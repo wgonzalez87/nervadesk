@@ -318,6 +318,25 @@ pub fn current() -> Arc<Bindings> {
 /// to the remote, so what a chord does depends on the binding alone, not on
 /// session state the user cannot see.
 pub fn match_event(event: &rdev::Event) -> Option<String> {
+    // NERVA DESK: Impr Pant sola saca la captura de la pantalla del otro equipo, aunque los atajos estén
+    // apagados (antes se la mandaba al otro equipo y la captura quedaba allá). También cuenta la suelta: a
+    // veces Windows solo avisa la suelta de esta tecla (si llegó la pulsación, la suelta ya la consume
+    // `try_dispatch` y no se saca dos veces).
+    if matches!(
+        event.event_type,
+        rdev::EventType::KeyPress(rdev::Key::PrintScreen)
+            | rdev::EventType::KeyRelease(rdev::Key::PrintScreen)
+    ) {
+        if current().pass_through {
+            return None;
+        }
+        let (alt, ctrl, shift, command) =
+            crate::keyboard::client::get_modifiers_state(false, false, false, false);
+        if alt || ctrl || shift || command {
+            return None;
+        }
+        return Some(action_id::SCREENSHOT.to_owned());
+    }
     let bindings = current();
     if !bindings.enabled || bindings.pass_through {
         return None;

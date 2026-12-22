@@ -9,9 +9,10 @@
 // Toda la interfaz (taller y técnico) sigue el idioma de la PC.
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Platform;
+import 'dart:io' show Directory, Platform;
 
 import 'package:get/get.dart';
+import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
 import '../common.dart' show showToast;
@@ -1085,6 +1086,12 @@ const Map<String, Map<String, String>> _textos = {
     'fr': 'Nom de l’atelier',
     'en': 'Workshop name'
   },
+  'captura_ok': {
+    'es': 'Captura guardada y copiada (Ctrl+V para pegarla)',
+    'it': 'Screenshot salvato e copiato (Ctrl+V per incollarlo)',
+    'fr': 'Capture enregistrée et copiée (Ctrl+V pour la coller)',
+    'en': 'Screenshot saved and copied (Ctrl+V to paste it)'
+  },
   'd_agendar': {
     'es': 'Agendar',
     'it': 'Aggiungi alla rubrica',
@@ -1140,6 +1147,43 @@ const Map<String, Map<String, String>> _textos = {
     'en': 'Authorize it with the workshop name so it can request assistance and chat. You can still connect before that, to help with the installation.'
   },
 };
+
+/// La captura de la pantalla del otro equipo (tecla Impr Pant o el menú de la sesión) se guarda sola en
+/// Descargas\NervaDesk capturas («Captura <taller o equipo> (<ID>) AAAA-MM-DD HH.MM.SS.png») y queda copiada en el
+/// portapapeles. [manejar] le pasa la acción al programa ("3:<ruta>"; devuelve "" si salió bien). Devuelve false si
+/// no se pudo: entonces sale el cuadro de siempre (Guardar como / Copiar / Cancelar), con la captura todavía guardada.
+Future<bool> nervaGuardarCaptura(String peerId, String equipo,
+    Future<String> Function(String accion) manejar) async {
+  try {
+    final base = await getDownloadsDirectory();
+    if (base == null) return false;
+    final sep = Platform.pathSeparator;
+    final dir = Directory('${base.path}${sep}NervaDesk capturas');
+    await dir.create(recursive: true);
+    final id = peerId.replaceAll(' ', '');
+    final a = NervaDesk.i.agenda[id];
+    var nombre = (a == null ? '' : (a['nombre'] ?? '').toString()).trim();
+    if (nombre.isEmpty) nombre = equipo.trim();
+    nombre = nombre
+        .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), ' ')
+        .replaceAll(RegExp(r'\s+'), ' ')
+        .trim();
+    if (nombre.length > 60) nombre = nombre.substring(0, 60).trim();
+    final t = DateTime.now();
+    String d(int n) => n.toString().padLeft(2, '0');
+    final fecha =
+        '${t.year}-${d(t.month)}-${d(t.day)} ${d(t.hour)}.${d(t.minute)}.${d(t.second)}';
+    final quien = nombre.isEmpty ? id : '$nombre ($id)';
+    final ruta = '${dir.path}${sep}Captura $quien $fecha.png';
+    final res = await manejar('3:$ruta');
+    if (res.isNotEmpty) return false;
+    showToast('${nt('captura_ok')}\n${dir.path}',
+        timeout: const Duration(seconds: 5));
+    return true;
+  } catch (_) {
+    return false;
+  }
+}
 
 /// Texto de la interfaz en el idioma de esta PC.
 String nt(String clave) {

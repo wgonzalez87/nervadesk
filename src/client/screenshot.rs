@@ -12,6 +12,8 @@ pub enum ScreenshotAction {
     SaveAs(String),
     CopyToClipboard,
     Discard,
+    // NERVA DESK: guardar en el archivo y además copiar al portapapeles ("3:<ruta>")
+    SaveAndCopy(String),
 }
 
 impl Default for ScreenshotAction {
@@ -31,6 +33,13 @@ impl From<&str> for ScreenshotAction {
                     Self::default()
                 }
             }
+            Some('3') => {
+                if let Some((pos, _)) = value.char_indices().nth(2) {
+                    Self::SaveAndCopy(value[pos..].to_string())
+                } else {
+                    Self::default()
+                }
+            }
             Some('1') => Self::CopyToClipboard,
             Some('2') => Self::default(),
             _ => Self::default(),
@@ -44,6 +53,7 @@ impl Into<String> for ScreenshotAction {
             Self::SaveAs(p) => format!("0:{p}"),
             Self::CopyToClipboard => "1".to_owned(),
             Self::Discard => "2".to_owned(),
+            Self::SaveAndCopy(p) => format!("3:{p}"),
         }
     }
 }
@@ -76,21 +86,29 @@ impl Screenshot {
             ScreenshotAction::SaveAs(p) => {
                 std::fs::write(p, data)?;
             }
-            ScreenshotAction::CopyToClipboard => {
-                #[cfg(not(any(target_os = "android", target_os = "ios")))]
-                {
-                    let clips = vec![Clipboard {
-                        compress: false,
-                        content: data,
-                        format: ClipboardFormat::ImagePng.into(),
-                        ..Default::default()
-                    }];
-                    update_clipboard(clips, ClipboardSide::Client);
-                }
+            ScreenshotAction::CopyToClipboard => Self::copy_to_clipboard(data),
+            ScreenshotAction::SaveAndCopy(p) => {
+                std::fs::write(p, &data)?;
+                Self::copy_to_clipboard(data);
             }
             ScreenshotAction::Discard => {}
         }
         Ok(())
+    }
+
+    fn copy_to_clipboard(data: bytes::Bytes) {
+        #[cfg(not(any(target_os = "android", target_os = "ios")))]
+        {
+            let clips = vec![Clipboard {
+                compress: false,
+                content: data,
+                format: ClipboardFormat::ImagePng.into(),
+                ..Default::default()
+            }];
+            update_clipboard(clips, ClipboardSide::Client);
+        }
+        #[cfg(any(target_os = "android", target_os = "ios"))]
+        let _ = data;
     }
 }
 

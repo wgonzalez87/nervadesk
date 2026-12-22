@@ -136,6 +136,7 @@ class FfiModel with ChangeNotifier {
   bool isRefreshing = false;
 
   Timer? timerScreenshot;
+  bool _nervaCapturaCuadro = false; // NERVA DESK: mostrar el cuadro de siempre (no se pudo guardar sola)
 
   Rect? get rect => _rect;
   bool get isOriginalResolutionSet =>
@@ -494,6 +495,19 @@ class FfiModel with ChangeNotifier {
     final dialogManager = parent.target!.dialogManager;
     if (msg.isNotEmpty) {
       msgBox(sessionId, msgBoxType, msgBoxTitle, msg, '', dialogManager);
+    } else if (isDesktop && !_nervaCapturaCuadro) {
+      // NERVA DESK: se guarda sola en Descargas\NervaDesk capturas y queda copiada en el portapapeles
+      nervaGuardarCaptura(peerId, parent.target?.ffiModel.pi.hostname ?? '',
+              (a) => bind.sessionHandleScreenshot(sessionId: sessionId, action: a))
+          .then((ok) {
+        if (ok) return;
+        _nervaCapturaCuadro = true;
+        try {
+          _handleScreenshot(evt, sessionId, peerId);
+        } finally {
+          _nervaCapturaCuadro = false;
+        }
+      });
     } else {
       final msgBoxText = 'screenshot-action-tip';
 
@@ -4390,8 +4404,14 @@ class FFI {
 
   /// Close the remote session.
   Future<void> close({bool closeSession = true}) async {
-    // NERVA DESK: fin de la asistencia (solo si se llegó a ver la pantalla del taller)
-    if (!closed && connType == ConnType.defaultConn && imageModel.image != null && id.isNotEmpty) {
+    // NERVA DESK: fin de la asistencia (solo si la sesión llegó a abrirse: llegó la info del equipo o una imagen;
+    // la imagen sola no sirve: RemotePage.dispose la borra antes de llamar a close())
+    if (!closed &&
+        connType == ConnType.defaultConn &&
+        id.isNotEmpty &&
+        (ffiModel.pi.isSet.isTrue ||
+            !ffiModel.waitForFirstImage.value ||
+            imageModel.image != null)) {
       NervaDesk.i.avisarFinSesion(id);
     }
     closed = true;

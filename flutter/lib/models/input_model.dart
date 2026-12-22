@@ -1209,6 +1209,15 @@ class InputModel {
       required bool shiftPressed,
       required bool commandPressed}) {
     if (isViewCamera) return null;
+    // NERVA DESK: Impr Pant sola saca la captura de la pantalla del otro equipo (ver src/keyboard/shortcuts.rs)
+    if (key == PhysicalKeyboardKey.printScreen &&
+        !ctrlPressed &&
+        !altPressed &&
+        !shiftPressed &&
+        !commandPressed &&
+        !ShortcutModel.config(active: true).passThrough) {
+      return 'screenshot';
+    }
     final keyName = physicalKeyName(key);
     if (keyName == null) return null;
     final config = ShortcutModel.config(active: true);
