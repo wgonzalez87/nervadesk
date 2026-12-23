@@ -2539,8 +2539,10 @@ fn nerva_defaults() {
     }
     drop(o);
     // sin el "Powered by RustDesk" ni la impresora remota (su driver firmado se llama RustDesk y no se puede renombrar)
+    // y sin "Detener servicio" (ícono junto al reloj y Ajustes): borraba el servicio de Windows y el técnico ya
+    // no se podía conectar; parecía la forma de cerrar el programa.
     let mut b = config::BUILTIN_SETTINGS.write().unwrap();
-    for k in ["hide-powered-by-me", "hide-remote-printer-settings"] {
+    for k in ["hide-powered-by-me", "hide-remote-printer-settings", "hide-stop-service"] {
         b.insert(k.to_owned(), "Y".to_owned());
     }
 }

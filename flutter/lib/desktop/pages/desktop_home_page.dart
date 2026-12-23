@@ -187,9 +187,15 @@ class _DesktopHomePageState extends State<DesktopHomePage>
     // NERVA DESK: el cuadro para conectarse a otro equipo es solo para los técnicos; el taller ve cómo pedir asistencia
     return Container(
       color: Theme.of(context).scaffoldBackgroundColor,
+      // NERVA DESK: el taller también tiene la línea de estado de abajo («Listo», o «Iniciar servicio» si el
+      // servicio está detenido). Sin ella no había forma de ver ni de arreglar un servicio detenido.
       child: Obx(() => NervaDesk.i.esTecnico.value
           ? ConnectionPage()
-          : const NervaInicioTaller()),
+          : Column(children: [
+              const Expanded(child: NervaInicioTaller()),
+              const Divider(height: 1),
+              OnlineStatusWidget(),
+            ])),
     );
   }
 

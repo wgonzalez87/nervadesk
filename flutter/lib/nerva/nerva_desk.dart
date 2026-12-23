@@ -15,7 +15,7 @@ import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
-import '../common.dart' show showToast;
+import '../common.dart' show showToast, mainGetBoolOption, start_service;
 import '../consts.dart';
 import '../models/platform_model.dart';
 // Cliente HTTP de RustDesk: respeta el proxy configurado en el programa (talleres con proxy).
@@ -28,6 +28,8 @@ const String kNervaClaveApp = 'ytQ7VeWBO7NMvCiTlqs8-fKmSCTLplHE9EV9SmThcVY';
 const String kNervaOptTecnico = 'nerva-tecnico';
 const String kNervaOptEstado = 'nerva-tecnico-estado';
 const String kNervaOriginal = 'nerva-original';
+// Último intento de volver a activar el servicio de Windows (milisegundos), para no insistir.
+const String kNervaOptServicio = 'nerva-servicio-intento';
 const String kNervaCodigoFuente = 'https://github.com/wgonzalez87/nervadesk';
 const String kNervaLicencia = '$kNervaCentral/licencia';
 
@@ -1086,6 +1088,12 @@ const Map<String, Map<String, String>> _textos = {
     'fr': 'Nom de l’atelier',
     'en': 'Workshop name'
   },
+  'servicio_activando': {
+    'es': 'Activando el servicio de NervaDesk: Windows va a pedir permiso y la ventana se vuelve a abrir.',
+    'it': 'Attivazione del servizio NervaDesk: Windows chiederà il permesso e la finestra si riaprirà.',
+    'fr': 'Activation du service NervaDesk : Windows va demander l’autorisation et la fenêtre va se rouvrir.',
+    'en': 'Turning on the NervaDesk service: Windows will ask for permission and the window will reopen.'
+  },
   'captura_ok': {
     'es': 'Captura guardada y copiada (Ctrl+V para pegarla)',
     'it': 'Screenshot salvato e copiato (Ctrl+V per incollarlo)',
@@ -1339,6 +1347,26 @@ class NervaDesk {
     } catch (_) {}
     _ciclo();
     _timerEstado = Timer.periodic(const Duration(seconds: 30), (_) => _ciclo());
+    Future.delayed(const Duration(seconds: 4), _revisarServicio);
+  }
+
+  /// El servicio de Windows es lo que deja conectarse al técnico: tiene que estar siempre activo. Si al abrir el
+  /// programa instalado lo encuentra detenido o sin crear, hace lo mismo que «Iniciar servicio» (Windows pide
+  /// permiso y la ventana se vuelve a abrir). Como mucho un intento cada 10 minutos, por si no se da el permiso.
+  Future<void> _revisarServicio() async {
+    try {
+      if (!Platform.isWindows || !bind.mainIsInstalled() || bind.isOutgoingOnly()) return;
+      final detenido = await mainGetBoolOption(kOptionStopService);
+      final creado = bind.mainIsInstalledDaemon(prompt: false);
+      if (!detenido && creado) return;
+      final ahora = DateTime.now().millisecondsSinceEpoch;
+      final antes = int.tryParse(bind.mainGetLocalOption(key: kNervaOptServicio)) ?? 0;
+      if (ahora - antes < 10 * 60 * 1000) return;
+      await bind.mainSetLocalOption(key: kNervaOptServicio, value: '$ahora');
+      showToast(nt('servicio_activando'), timeout: const Duration(seconds: 8));
+      await Future.delayed(const Duration(seconds: 2));
+      await start_service(true);
+    } catch (_) {}
   }
 
   void detener() {

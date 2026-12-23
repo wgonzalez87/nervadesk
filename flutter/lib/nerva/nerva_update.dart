@@ -17,7 +17,7 @@ import 'package:path_provider/path_provider.dart';
 
 import 'nerva_desk.dart';
 
-const int kNervaVersion = 23;
+const int kNervaVersion = 24;
 
 // Reemplaza el portable: espera a que se cierre NervaDesk, cierra lo que quede corriendo desde la carpeta donde se
 // descomprime el portable, copia el .exe nuevo encima del original y lo abre. Si no puede escribir ahí, lo deja en el
