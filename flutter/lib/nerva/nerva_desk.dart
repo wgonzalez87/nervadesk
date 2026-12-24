@@ -671,6 +671,82 @@ const Map<String, Map<String, String>> _textos = {
         'C\'est fait. La discussion de l\'atelier se réactive toute seule dans quelques minutes.',
     'en': 'Done. The workshop chat re-enables itself in a few minutes.'
   },
+  't_corregirVin': {
+    'es': 'Corregir VIN',
+    'it': 'Correggi VIN',
+    'fr': 'Corriger le VIN',
+    'en': 'Correct VIN'
+  },
+  't_vinAyuda': {
+    'es':
+        'Escribí el VIN correcto. La conversación, las fotos y los videos pasan a ese VIN (también la carpeta del Drive) y el taller ve el cambio.',
+    'it':
+        'Scrivi il VIN corretto. La conversazione, le foto e i video passano a quel VIN (anche la cartella nel Drive) e l’officina vede la modifica.',
+    'fr':
+        'Saisissez le VIN correct. La conversation, les photos et les vidéos passent à ce VIN (le dossier du Drive aussi) et l’atelier voit le changement.',
+    'en':
+        'Type the correct VIN. The conversation, photos and videos move to that VIN (the Drive folder too) and the workshop sees the change.'
+  },
+  't_vinExiste': {
+    'es': 'Este taller ya tiene una garantía con ese VIN.',
+    'it': 'Questa officina ha già una garanzia con quel VIN.',
+    'fr': 'Cet atelier a déjà une garantie avec ce VIN.',
+    'en': 'This workshop already has a warranty claim with that VIN.'
+  },
+  't_vinCorregido': {
+    'es': 'VIN corregido.',
+    'it': 'VIN corretto.',
+    'fr': 'VIN corrigé.',
+    'en': 'VIN corrected.'
+  },
+  't_borrarConv': {
+    'es': 'Eliminar conversación',
+    'it': 'Elimina conversazione',
+    'fr': 'Supprimer la conversation',
+    'en': 'Delete conversation'
+  },
+  't_eliminar': {'es': 'Eliminar', 'it': 'Elimina', 'fr': 'Supprimer', 'en': 'Delete'},
+  't_borrarGarTxt': {
+    'es':
+        'Se borra la conversación de la garantía {vin} para todos, también para el taller. Las fotos y los videos siguen guardados en el Drive.',
+    'it':
+        'La conversazione della garanzia {vin} viene eliminata per tutti, anche per l’officina. Le foto e i video restano salvati nel Drive.',
+    'fr':
+        'La conversation de la garantie {vin} est supprimée pour tous, y compris pour l’atelier. Les photos et vidéos restent enregistrées dans le Drive.',
+    'en':
+        'The conversation of warranty claim {vin} is deleted for everyone, the workshop included. Photos and videos stay saved in the Drive.'
+  },
+  't_borrarTallerTxt': {
+    'es':
+        'Se borra tu conversación con {taller}, también del lado del taller. Los archivos siguen guardados en el Drive.',
+    'it':
+        'La tua conversazione con {taller} viene eliminata, anche dal lato dell’officina. I file restano salvati nel Drive.',
+    'fr':
+        'Votre conversation avec {taller} est supprimée, aussi du côté de l’atelier. Les fichiers restent enregistrés dans le Drive.',
+    'en':
+        'Your conversation with {taller} is deleted, on the workshop side too. Files stay saved in the Drive.'
+  },
+  't_borrarEquipoTxt': {
+    'es':
+        'Se borra esta conversación para todos los técnicos. Los archivos siguen guardados en el Drive.',
+    'it':
+        'Questa conversazione viene eliminata per tutti i tecnici. I file restano salvati nel Drive.',
+    'fr':
+        'Cette conversation est supprimée pour tous les techniciens. Les fichiers restent enregistrés dans le Drive.',
+    'en': 'This conversation is deleted for all technicians. Files stay saved in the Drive.'
+  },
+  't_borrada': {
+    'es': 'Conversación eliminada.',
+    'it': 'Conversazione eliminata.',
+    'fr': 'Conversation supprimée.',
+    'en': 'Conversation deleted.'
+  },
+  't_escribile': {
+    'es': 'Escribile un mensaje privado',
+    'it': 'Scrivigli un messaggio privato',
+    'fr': 'Envoyez-lui un message privé',
+    'en': 'Send a private message'
+  },
   't_sinChat': {
     'es':
         'Este taller todavía no tiene la versión de NervaDesk con chat y no va a ver los mensajes. Igual podés conectarte.',

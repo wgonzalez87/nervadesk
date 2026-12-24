@@ -6,6 +6,9 @@
 //   Abajo a la izquierda, el QR para seguir el chat en el celular (app web /taller/).
 // - Técnico: SUS conversaciones con los talleres (con "Conectar" siempre a mano), sus garantías y el chat del equipo
 //   (canales y privados). Menú ⋮ → «Chat en el celular»: QR para entrar a /equipo/ sin escribir la clave.
+//   Menú ⋮ de cada conversación: «Corregir VIN» (garantía: la central renombra también su carpeta en el Drive) y
+//   «Eliminar conversación» (para todos, también para el taller; menos el canal General). En «Equipo» están
+//   siempre los demás técnicos: tocándolos se abre el privado.
 // Todo pasa por la central (desk.devwdg.com): traduce cada mensaje al idioma de quien lo lee y guarda los archivos
 // (que se copian a Google Drive). Los archivos van directo con HttpClient (el cliente de RustDesk solo maneja texto).
 import 'dart:async';
@@ -133,6 +136,8 @@ class NervaChat {
   String _miId = ''; // taller: su ID
   bool _primera = true;
   final Map<String, int> _ultN = {};
+  // taller: cuándo se creó cada conversación; si cambia, se borró (y quizás se volvió a abrir): lo guardado no va
+  final Map<String, dynamic> _creada = {};
 
   RxList<Map<String, dynamic>> mensajes(String sala) =>
       _msgs.putIfAbsent(sala, () => <Map<String, dynamic>>[].obs);
@@ -181,6 +186,7 @@ class NervaChat {
     _msgs.clear();
     _v.clear();
     _ultN.clear();
+    _creada.clear();
     salas.clear();
     yo.clear();
     sinLeer.value = 0;
@@ -285,6 +291,29 @@ class NervaChat {
         e.key.toString(): (e.value is Map) ? e.value as Map : const {},
       for (final g in gs) 'g:${g['vin']}': g,
     };
+    for (final e in entradas.entries) {
+      final cre = e.value['creada'];
+      if (_creada.containsKey(e.key) && _creada[e.key] != cre) {
+        mensajes(e.key).clear();
+        _antesDe.remove(e.key);
+      }
+      _creada[e.key] = cre;
+    }
+    // la garantía abierta tiene el VIN corregido: se sigue en la del VIN nuevo; las borradas se olvidan
+    final abiertaT = salaAbierta.value;
+    if (abiertaT.startsWith('g:') && !entradas.containsKey(abiertaT)) {
+      final g = gs.firstWhereOrNull(
+          (x) => ((x['vinAntes'] as List?) ?? []).contains(abiertaT.substring(2)));
+      salaAbierta.value = g != null ? 'g:${g['vin']}' : '';
+    }
+    for (final k in _msgs.keys
+        .where((k) => k.startsWith('g:') && !entradas.containsKey(k))
+        .toList()) {
+      _msgs[k]?.clear();
+      _creada.remove(k);
+      _antesDe.remove(k);
+      sinLeerDe.remove(k);
+    }
     final alFrente = await _alFrente();
     var total = 0;
     for (final e in entradas.entries) {
@@ -352,6 +381,26 @@ class NervaChat {
         .whereType<Map>()
         .map((e) => Map<String, dynamic>.from(e))
         .toList();
+    // las que estaban y ya no están (otro técnico la borró o le corrigió el VIN): fuera de lo guardado; si era la
+    // abierta, se pasa a la del VIN corregido o se cierra (un taller sin mensajes, que nunca estuvo, queda igual)
+    final antes = salas.map((s) => s['sala'].toString()).toSet();
+    final ahora = ls.map((s) => s['sala'].toString()).toSet();
+    for (final k in antes.where((k) => !ahora.contains(k))) {
+      _msgs[k]?.clear();
+      _v.remove(k);
+      _ultN.remove(k);
+    }
+    final ab = salaAbierta.value;
+    if (antes.contains(ab) && !ahora.contains(ab)) {
+      final m = RegExp(r'^g:(\d+):(.+)$').firstMatch(ab);
+      final nueva = m == null
+          ? null
+          : ls.firstWhereOrNull((s) =>
+              s['tipo'] == 'garantia' &&
+              s['id']?.toString() == m.group(1) &&
+              ((s['vinAntes'] as List?) ?? []).contains(m.group(2)));
+      salaAbierta.value = nueva?['sala']?.toString() ?? '';
+    }
     var total = 0;
     final abierta = salaAbierta.value;
     final visible = await _alFrente();
@@ -512,6 +561,46 @@ class NervaChat {
     if (r.statusCode != 200) return null;
     await _cargarSalas();
     return n.json(r)['sala']?.toString();
+  }
+
+  /// Técnico: corrige el VIN de una garantía. Devuelve la sala nueva (g:<ID>:<VIN>), 'vin' si no vale, 'existe' si
+  /// ese taller ya tiene una garantía con ese VIN, o '' si no se pudo.
+  Future<String> corregirVin(String sala, String vin) async {
+    try {
+      final r = await n.central('POST', '/api/tecnico/chat/vin',
+          cuerpo: {'sala': sala, 'vin': vin}, tecnico: true);
+      final j = n.json(r);
+      if (r.statusCode == 400 && j['error'] == 'vin') return 'vin';
+      if (r.statusCode == 409) return 'existe';
+      if (r.statusCode != 200) return '';
+      final nueva = j['sala']?.toString() ?? '';
+      if (nueva.isEmpty) return '';
+      _msgs[sala]?.clear();
+      _v.remove(sala);
+      salaAbierta.value = nueva;
+      await _cargarSalas();
+      unawaited(cargarSala(nueva));
+      return nueva;
+    } catch (_) {
+      return '';
+    }
+  }
+
+  /// Técnico: borra la conversación para todos (también para el taller). Los archivos quedan en el Drive.
+  Future<bool> borrar(String sala) async {
+    try {
+      final r = await n.central('POST', '/api/tecnico/chat/borrar',
+          cuerpo: {'sala': sala}, tecnico: true);
+      if (r.statusCode != 200) return false;
+      _msgs[sala]?.clear();
+      _v.remove(sala);
+      _ultN.remove(sala);
+      if (salaAbierta.value == sala) salaAbierta.value = '';
+      await _cargarSalas();
+      return true;
+    } catch (_) {
+      return false;
+    }
   }
 
   Future<bool> restablecer(String id) async {
@@ -1408,6 +1497,23 @@ class _Lateral extends StatelessWidget {
           final equipo = c.salas
               .where((s) => s['tipo'] != 'taller' && s['tipo'] != 'garantia')
               .toList();
+          // los demás técnicos con los que todavía no hay privado: tocándolos se abre
+          final yoU = c.yo['usuario']?.toString() ?? '';
+          String privadoCon(dynamic u) => 'd:${([yoU, u.toString()]..sort()).join('+')}';
+          final otrosTec = yoU.isEmpty
+              ? <Map<String, dynamic>>[]
+              : c.tecnicos
+                  .where((t) =>
+                      t['usuario'] != yoU &&
+                      !c.salas.any((s) => s['sala'] == privadoCon(t['usuario'])))
+                  .map((t) => <String, dynamic>{
+                        'sala': privadoCon(t['usuario']),
+                        'tipo': 'directo',
+                        'titulo': t['nombre'],
+                        'ultTexto': nt('t_escribile'),
+                        'nuevoPrivado': t['usuario'],
+                      })
+                  .toList();
           final talleres = c.salas
               .where((s) => s['tipo'] == 'taller' && coincide(s))
               .toList();
@@ -1447,6 +1553,7 @@ class _Lateral extends StatelessWidget {
             if (q.isEmpty) ...[
               _seccion(nt('t_equipo')),
               ...equipo.map((s) => _item(s, abierta)),
+              ...otrosTec.map((s) => _item(s, abierta)),
             ],
             _seccion(nt('t_talleres')),
             if (talleres.isEmpty && contactos.isEmpty)
@@ -1553,7 +1660,9 @@ class _Lateral extends StatelessWidget {
     }
     final tit = enGrupo ? (s['vin'] ?? s['titulo']) : s['titulo'];
     return InkWell(
-      onTap: () => c.abrir(sala),
+      onTap: () => s['nuevoPrivado'] != null
+          ? _abrirPrivado(s['nuevoPrivado'].toString())
+          : c.abrir(sala),
       child: Container(
         color: sala == abierta ? _kAzul.withOpacity(0.14) : null,
         padding: EdgeInsets.fromLTRB(enGrupo ? 30 : 14, 8, 14, 8),
@@ -1593,6 +1702,11 @@ class _Lateral extends StatelessWidget {
         ]),
       ),
     );
+  }
+
+  Future<void> _abrirPrivado(String usuario) async {
+    final sala = await NervaChat.i.privado(usuario);
+    if (sala != null) NervaChat.i.abrir(sala);
   }
 
   Future<void> _nueva(BuildContext context, String v) async {
@@ -1840,18 +1954,7 @@ class _ConversacionState extends State<_Conversacion> {
             label: Text(nt('t_conectar')),
           ));
         }
-        if (esTaller) {
-          acciones.add(PopupMenuButton<String>(
-            tooltip: '',
-            icon: const Icon(Icons.more_vert, size: 18),
-            itemBuilder: (_) => [
-              PopupMenuItem(value: 'rest', child: Text(nt('t_restablecer'))),
-            ],
-            onSelected: (_) async {
-              if (await c.restablecer(idTaller)) showToast(nt('t_restablecido'));
-            },
-          ));
-        } else if (s?['tipo'] == 'directo') {
+        if (s?['tipo'] == 'directo') {
           final t = c.tecnicos.firstWhereOrNull((t) => t['nombre'] == s?['titulo']);
           final e = t?['estado']?.toString() ?? 'fuera';
           sub = e == 'disponible'
@@ -1859,6 +1962,27 @@ class _ConversacionState extends State<_Conversacion> {
               : e == 'ocupado'
                   ? nt('t_ocupado')
                   : nt('t_desconectado');
+        }
+        // menú ⋮: corregir el VIN (garantía), restablecer el chat (taller) y eliminar la conversación (las que
+        // existen, menos el canal General)
+        final menu = <PopupMenuEntry<String>>[
+          if (esGarantiaTec && s != null)
+            PopupMenuItem(value: 'vin', child: Text(nt('t_corregirVin'))),
+          if (esTaller)
+            PopupMenuItem(value: 'rest', child: Text(nt('t_restablecer'))),
+          if (s != null && sala != 'c:general')
+            PopupMenuItem(
+                value: 'borrar',
+                child: Text(nt('t_borrarConv'),
+                    style: const TextStyle(color: Colors.redAccent))),
+        ];
+        if (menu.isNotEmpty) {
+          acciones.add(PopupMenuButton<String>(
+            tooltip: '',
+            icon: const Icon(Icons.more_vert, size: 18),
+            itemBuilder: (_) => menu,
+            onSelected: (v) => _accion(v, s),
+          ));
         }
       }
       return Container(
@@ -1886,6 +2010,133 @@ class _ConversacionState extends State<_Conversacion> {
           ),
           ...acciones,
         ]),
+      );
+    });
+  }
+
+  Future<void> _accion(String v, Map<String, dynamic>? s) async {
+    if (v == 'rest') {
+      if (await c.restablecer(idTaller)) showToast(nt('t_restablecido'));
+    } else if (v == 'vin') {
+      _dialogoVin(s?['vin']?.toString() ?? sala.split(':').last);
+    } else if (v == 'borrar') {
+      _dialogoBorrar(s);
+    }
+  }
+
+  /// Corregir el VIN de la garantía abierta: la conversación, las fotos y los videos (y la carpeta del Drive) pasan
+  /// al VIN nuevo; el taller ve el cambio en la conversación.
+  void _dialogoVin(String actual) {
+    final salaVieja = sala;
+    final ctrl = TextEditingController(text: actual);
+    var error = '';
+    var enviando = false;
+    gFFI.dialogManager.show((setState, close, context) {
+      final vin = nervaNormVin(ctrl.text);
+      Future<void> guardar() async {
+        final v = nervaNormVin(ctrl.text);
+        if (!nervaVinValido(v)) {
+          setState(() => error = nt('g_vinMalo'));
+          return;
+        }
+        if (v == actual) {
+          close();
+          return;
+        }
+        setState(() {
+          enviando = true;
+          error = '';
+        });
+        final r = await c.corregirVin(salaVieja, v);
+        if (r.startsWith('g:')) {
+          close();
+          showToast(nt('t_vinCorregido'));
+        } else {
+          setState(() {
+            enviando = false;
+            error = r == 'vin'
+                ? nt('g_vinMalo')
+                : r == 'existe'
+                    ? nt('t_vinExiste')
+                    : nt('g_error');
+          });
+        }
+      }
+
+      return CustomAlertDialog(
+        title: Text(nt('t_corregirVin')),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 440, maxWidth: 440),
+          child: Column(
+            mainAxisSize: MainAxisSize.min,
+            crossAxisAlignment: CrossAxisAlignment.start,
+            children: [
+              Text(nt('t_vinAyuda')),
+              const SizedBox(height: 10),
+              TextField(
+                controller: ctrl,
+                autofocus: true,
+                maxLength: 24,
+                style: _kEstiloVin.copyWith(fontSize: 18),
+                inputFormatters: [
+                  TextInputFormatter.withFunction(
+                      (_, v) => v.copyWith(text: v.text.toUpperCase())),
+                ],
+                decoration: InputDecoration(
+                  labelText: 'VIN',
+                  counterText: '${vin.length}/17',
+                  counterStyle: TextStyle(
+                      color: nervaVinValido(vin) ? _kVerde : _kGris),
+                  errorText: error.isEmpty ? null : error,
+                ),
+                onChanged: (_) => setState(() => error = ''),
+                onSubmitted: (_) => guardar(),
+              ),
+            ],
+          ),
+        ),
+        actions: [
+          dialogButton(nt('cancelar'), onPressed: close, isOutline: true),
+          dialogButton(nt('t_guardar'), onPressed: enviando ? null : guardar),
+        ],
+        onSubmit: guardar,
+        onCancel: close,
+      );
+    });
+  }
+
+  /// Eliminar la conversación abierta (para todos; los archivos quedan en el Drive).
+  void _dialogoBorrar(Map<String, dynamic>? s) {
+    final salaB = sala;
+    final tipo = s?['tipo']?.toString() ?? '';
+    final txt = tipo == 'garantia'
+        ? nt('t_borrarGarTxt').replaceAll('{vin}', s?['vin']?.toString() ?? '')
+        : tipo == 'taller'
+            ? nt('t_borrarTallerTxt')
+                .replaceAll('{taller}', s?['titulo']?.toString() ?? '')
+            : nt('t_borrarEquipoTxt');
+    var enviando = false;
+    gFFI.dialogManager.show((setState, close, context) {
+      Future<void> borrar() async {
+        if (enviando) return;
+        setState(() => enviando = true);
+        final ok = await c.borrar(salaB);
+        close();
+        showToast(ok ? nt('t_borrada') : nt('g_error'));
+      }
+
+      return CustomAlertDialog(
+        title: Text(nt('t_borrarConv')),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(minWidth: 400, maxWidth: 440),
+          child: Text(txt),
+        ),
+        actions: [
+          dialogButton(nt('cancelar'), onPressed: close, isOutline: true),
+          dialogButton(nt('t_eliminar'), onPressed: enviando ? null : borrar),
+        ],
+        onSubmit: borrar,
+        onCancel: close,
       );
     });
   }
