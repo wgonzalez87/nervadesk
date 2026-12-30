@@ -22,6 +22,7 @@ import '../consts.dart';
 import '../models/platform_model.dart';
 // Cliente HTTP de RustDesk: respeta el proxy configurado en el programa (talleres con proxy).
 import '../utils/http_service.dart' as http;
+import 'nerva_llamada.dart';
 import 'nerva_recorte.dart';
 
 const String kNervaCentral = 'https://desk.devwdg.com';
@@ -1113,6 +1114,36 @@ const Map<String, Map<String, String>> _textos = {
     'fr': 'Autorisés',
     'en': 'Authorized'
   },
+  't_llamar': {
+    'es': 'Llamar',
+    'it': 'Chiama',
+    'fr': 'Appeler',
+    'en': 'Call'
+  },
+  't_teLlama': {
+    'es': 'te está llamando',
+    'it': 'ti sta chiamando',
+    'fr': 'vous appelle',
+    'en': 'is calling you'
+  },
+  't_atender': {
+    'es': 'Atender',
+    'it': 'Rispondi',
+    'fr': 'Répondre',
+    'en': 'Answer'
+  },
+  't_abriendoLlamada': {
+    'es': 'La llamada se abre en el navegador…',
+    'it': 'La chiamata si apre nel browser…',
+    'fr': "L'appel s'ouvre dans le navigateur…",
+    'en': 'The call opens in the browser…'
+  },
+  't_sinNavegador': {
+    'es': 'No se pudo abrir el navegador.',
+    'it': 'Impossibile aprire il browser.',
+    'fr': "Impossible d'ouvrir le navigateur.",
+    'en': 'Could not open the browser.'
+  },
   't_rechazar': {
     'es': 'Rechazar',
     'it': 'Rifiuta',
@@ -1550,6 +1581,7 @@ class NervaDesk {
     } catch (_) {}
     _ciclo();
     _timerEstado = Timer.periodic(const Duration(seconds: 30), (_) => _ciclo());
+    NervaLlamadas.i.iniciar(); // llamadas entre técnicos: revisa cada 3 s si lo están llamando
     Future.delayed(const Duration(seconds: 4), _revisarServicio);
   }
 
@@ -1745,6 +1777,9 @@ class NervaDesk {
       _primeraCarga = false;
     } catch (_) {}
   }
+
+  /// La ventana principal al frente (también para una llamada que entra).
+  Future<void> alFrente() => _traerAlFrente();
 
   Future<void> _traerAlFrente() async {
     try {

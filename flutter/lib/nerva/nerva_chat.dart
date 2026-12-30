@@ -29,6 +29,7 @@ import '../common.dart';
 import '../desktop/widgets/tabbar_widget.dart';
 import '../models/platform_model.dart';
 import 'nerva_desk.dart';
+import 'nerva_llamada.dart';
 
 const String kNervaTabChat = 'nerva-chat';
 const String kNervaOptChatToken = 'nerva-chat-token';
@@ -1703,6 +1704,20 @@ class _Lateral extends StatelessWidget {
               ],
             ),
           ),
+          if (s['tipo'] == 'directo' && !enGrupo)
+            IconButton(
+              tooltip: nt('t_llamar'),
+              visualDensity: VisualDensity.compact,
+              icon: const Icon(Icons.call_outlined, size: 18, color: _kVerde),
+              onPressed: () {
+                final yoU = c.yo['usuario']?.toString() ?? '';
+                final u = s['nuevoPrivado']?.toString() ??
+                    (sala.startsWith('d:')
+                        ? sala.substring(2).split('+').firstWhere((x) => x != yoU, orElse: () => '')
+                        : '');
+                if (u.isNotEmpty) NervaLlamadas.i.llamar(u);
+              },
+            ),
           const SizedBox(width: 6),
           Column(
             crossAxisAlignment: CrossAxisAlignment.end,
@@ -2034,6 +2049,17 @@ class _ConversacionState extends State<_Conversacion> {
           ));
         }
         if (s?['tipo'] == 'directo') {
+          final yoU = c.yo['usuario']?.toString() ?? '';
+          final otroU = sala.startsWith('d:')
+              ? sala.substring(2).split('+').firstWhereOrNull((x) => x != yoU)
+              : null;
+          if (otroU != null) {
+            acciones.add(IconButton(
+              tooltip: nt('t_llamar'),
+              icon: const Icon(Icons.call_outlined, size: 20, color: _kVerde),
+              onPressed: () => NervaLlamadas.i.llamar(otroU),
+            ));
+          }
           final t = c.tecnicos.firstWhereOrNull((t) => t['nombre'] == s?['titulo']);
           final e = t?['estado']?.toString() ?? 'fuera';
           sub = e == 'disponible'
