@@ -342,6 +342,12 @@ class NervaChat {
                   : nervaNombreTec(t);
           showToast(nt('nuevoMensajeDe').replaceAll('{n}', de),
               timeout: const Duration(seconds: 6));
+          if (alFrente) {
+            nervaSonido();
+          } else {
+            unawaited(nervaAvisoWindows(
+                nt('nuevoMensajeDe').replaceAll('{n}', de), ''));
+          }
           if (!alFrente) {
             try {
               if (await windowManager.isMinimized()) await windowManager.restore();
@@ -404,6 +410,7 @@ class NervaChat {
     var total = 0;
     final abierta = salaAbierta.value;
     final visible = await _alFrente();
+    final enfocada = await nervaVentanaAlFrente();
     for (final s in ls) {
       final sala = s['sala'].toString();
       final sl = (s['sinLeer'] as num?)?.toInt() ?? 0;
@@ -418,6 +425,15 @@ class NervaChat {
           !viendo) {
         showToast('${nt('t_mensajeDe')}${s['titulo']}: ${s['ultTexto']}',
             timeout: const Duration(seconds: 6));
+        // y el aviso de Windows con sonido si NervaDesk no está al frente (minimizado, detrás de otra ventana o con
+        // una sesión abierta); si está al frente, solo el sonido
+        final txt = (s['ultTexto'] ?? '').toString();
+        if (enfocada) {
+          nervaSonido();
+        } else {
+          unawaited(nervaAvisoWindows(
+              '${nt('t_mensajeDe')}${s['titulo']}', txt.isEmpty ? '📎' : txt));
+        }
       }
       _ultN[sala] = nUlt;
       if (sala == abierta && ((s['v'] as num?)?.toInt() ?? 0) > (_v[sala] ?? 0)) {

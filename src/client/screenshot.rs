@@ -149,7 +149,61 @@ fn nerva_portapapeles(action: &str) -> Option<String> {
             Err(e) => e.to_string(),
         });
     }
+    if let Some(t) = action.strip_prefix("7:") {
+        // aviso de Windows con sonido: "7:<título>\n<texto>"; "" si salió
+        #[cfg(windows)]
+        return Some(match nerva_aviso(t) {
+            Ok(()) => "".to_owned(),
+            Err(e) => e.to_string(),
+        });
+        #[cfg(not(windows))]
+        return Some(format!("sin avisos ({})", t.len()));
+    }
     None
+}
+
+// Aviso de Windows con sonido (el cartel de abajo a la derecha), para los mensajes del chat y los pedidos.
+#[cfg(windows)]
+const NERVA_AVISO_APP: &str = "NervaDesk.Avisos";
+
+// El nombre y el ícono con los que aparecen los avisos (HKCU\Software\Classes\AppUserModelId\NervaDesk.Avisos).
+#[cfg(windows)]
+fn nerva_registrar_avisos() -> bool {
+    use winreg::{enums::HKEY_CURRENT_USER, RegKey};
+    let clave = format!("Software\\Classes\\AppUserModelId\\{}", NERVA_AVISO_APP);
+    let Ok((k, _)) = RegKey::predef(HKEY_CURRENT_USER).create_subkey(&clave) else {
+        return false;
+    };
+    if k.set_value("DisplayName", &"NervaDesk".to_owned()).is_err() {
+        return false;
+    }
+    let icono = std::env::current_exe().ok().and_then(|e| {
+        e.parent()
+            .map(|d| d.join("data").join("flutter_assets").join("assets").join("icon.png"))
+    });
+    if let Some(i) = icono.filter(|p| p.exists()) {
+        let _ = k.set_value("IconUri", &i.to_string_lossy().into_owned());
+    }
+    true
+}
+
+#[cfg(windows)]
+fn nerva_aviso(t: &str) -> ResultType<()> {
+    use tauri_winrt_notification::{Duration, Sound, Toast};
+    let (titulo, texto) = t.split_once('\n').unwrap_or((t, ""));
+    let mostrar = |app: &str| {
+        Toast::new(app)
+            .title(titulo)
+            .text1(texto)
+            .sound(Some(Sound::Default))
+            .duration(Duration::Short)
+            .show()
+    };
+    if nerva_registrar_avisos() && mostrar(NERVA_AVISO_APP).is_ok() {
+        return Ok(());
+    }
+    mostrar(Toast::POWERSHELL_APP_ID)?;
+    Ok(())
 }
 
 #[cfg(not(any(target_os = "android", target_os = "ios")))]

@@ -407,7 +407,7 @@ class _NervaPanelState extends State<NervaPanel> {
       texto = nt('t_conectando');
     } else {
       texto =
-          '${nt('t_teVen')}${e == 'fuera' ? nt('t_fuera') : e == 'ocupado' ? nt('t_ocupado').toLowerCase() : nt('t_disponible').toLowerCase()}';
+          '${nt('t_teVen')}${e == 'fuera' ? nt('t_fuera') : e == 'ocupado' ? (n.conexiones.value > 0 && n.miEstado.value == 'disponible' ? nt('t_ocupadoConexion') : nt('t_ocupado').toLowerCase()) : nt('t_disponible').toLowerCase()}';
     }
     final mio = n.miEstado.value;
     Widget opcion(String valor, String etiqueta) {

@@ -12,6 +12,7 @@ import 'dart:convert';
 import 'dart:io' show Directory, File, Platform;
 import 'dart:typed_data';
 
+import 'package:flutter/services.dart' show SystemSound, SystemSoundType;
 import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
@@ -374,6 +375,12 @@ const Map<String, Map<String, String>> _textos = {
     'it': 'Connessione…',
     'fr': 'Connexion…',
     'en': 'Connecting…'
+  },
+  't_ocupadoConexion': {
+    'es': 'ocupado (estás conectado a un equipo)',
+    'it': 'occupato (sei collegato a un computer)',
+    'fr': 'occupé (vous êtes connecté à un poste)',
+    'en': 'busy (you are connected to a computer)'
   },
   't_teVen': {
     'es': 'Los talleres te ven: ',
@@ -1357,6 +1364,34 @@ Future<String?> nervaImagenPegada() async {
   return null;
 }
 
+/// Aviso de Windows con sonido (el cartel de abajo a la derecha): se ve aunque NervaDesk esté minimizado, detrás de
+/// otra ventana o con una sesión abierta. Si no se puede, al menos suena.
+Future<void> nervaAvisoWindows(String titulo, String texto) async {
+  try {
+    final t = titulo.replaceAll('\n', ' ');
+    final r = await bind.sessionHandleScreenshot(
+        sessionId: gFFI.sessionId, action: '7:$t\n$texto');
+    if (r.isEmpty) return;
+  } catch (_) {}
+  nervaSonido();
+}
+
+/// El sonido de aviso de Windows (con NervaDesk al frente no hace falta el cartel).
+void nervaSonido() {
+  try {
+    SystemSound.play(SystemSoundType.alert);
+  } catch (_) {}
+}
+
+/// ¿La ventana principal de NervaDesk es la que se está usando?
+Future<bool> nervaVentanaAlFrente() async {
+  try {
+    return await windowManager.isFocused() && !await windowManager.isMinimized();
+  } catch (_) {
+    return false;
+  }
+}
+
 /// Texto de la interfaz en el idioma de esta PC.
 String nt(String clave) {
   final t = _textos[clave];
@@ -1408,6 +1443,10 @@ class NervaDesk {
   // Técnico
   final esTecnico = false.obs;
   final miEstado = 'disponible'.obs;
+  // con cuántos equipos tiene una sesión abierta (según la central: por eso lo ven Ocupado aunque esté Disponible)
+  final conexiones = 0.obs;
+  final Map<String, int> _abiertas = {}; // id -> sesiones de control abiertas en esta ventana
+  final Map<String, Timer> _vivas = {}; // id -> aviso de cada minuto a la central
   final pedidos = <Map<String, dynamic>>[].obs;
   final agenda = <String, Map<String, dynamic>>{}.obs;
   final vistos = <String, int>{}.obs;
@@ -1672,6 +1711,8 @@ class NervaDesk {
       }
       final ep = j['equiposPendientes'];
       if (ep is num) equiposPendientes.value = ep.toInt();
+      final cx = j['conectado'];
+      conexiones.value = cx is num ? cx.toInt() : 0;
       await cargarPedidos();
     } catch (_) {
       estado.value = 'sincentral';
@@ -1696,6 +1737,8 @@ class NervaDesk {
         if (_avisados.add(n) && !_primeraCarga && p['estado'] == 'enviado') {
           showToast('${p['taller']}: ${nt('solicitar').toLowerCase()}',
               timeout: const Duration(seconds: 20));
+          // el aviso de Windows con sonido, aunque NervaDesk esté minimizado o con una sesión abierta
+          unawaited(nervaAvisoWindows('${p['taller']}', nt('t_pideAsistencia')));
           if (miEstado.value == 'disponible') unawaited(_traerAlFrente());
         }
       }
@@ -1862,13 +1905,24 @@ class NervaDesk {
     await _latido();
   }
 
-  /// El técnico se conecta a un taller: la central habilita la traducción y marca el pedido.
-  Future<void> avisarSesion(String peerId) async {
+  /// El técnico se conecta a un equipo: la central habilita la traducción y marca el pedido. Si es una sesión de
+  /// control ([control]), mientras siga abierta los talleres lo ven Ocupado (si estaba Disponible): se avisa cada
+  /// minuto que sigue abierta y al cerrarla, avisarFinSesion.
+  Future<void> avisarSesion(String peerId, {bool control = false}) async {
     if (claveTecnico.isEmpty) return;
     final id = peerId.replaceAll(' ', '');
+    if (control) {
+      _abiertas[id] = (_abiertas[id] ?? 0) + 1;
+      _vivas[id] ??= Timer.periodic(const Duration(seconds: 60), (_) async {
+        try {
+          await _req('POST', '/api/tecnico/sesion/viva',
+              cuerpo: {'id': id}, tecnico: true);
+        } catch (_) {}
+      });
+    }
     try {
       final r = await _req('POST', '/api/tecnico/sesion',
-          cuerpo: {'id': id}, tecnico: true);
+          cuerpo: {'id': id, if (control) 'vivo': 1}, tecnico: true);
       if (r.statusCode == 200) {
         final t = _json(r)['taller'];
         if (t is Map && t['idioma'] != null) {
@@ -1878,13 +1932,21 @@ class NervaDesk {
     } catch (_) {}
   }
 
-  /// El técnico cerró la sesión con un taller: la central da por atendido su pedido y el taller puede volver a pedir.
-  Future<void> avisarFinSesion(String peerId) async {
+  /// El técnico cerró la sesión de control con un equipo: deja de figurar Ocupado por ella y, si llegó a ver la
+  /// pantalla ([abierta]), la central da por atendido su pedido y el taller puede volver a pedir.
+  Future<void> avisarFinSesion(String peerId, {bool abierta = true}) async {
     if (claveTecnico.isEmpty) return;
     final id = peerId.replaceAll(' ', '');
+    final quedan = (_abiertas[id] ?? 1) - 1;
+    if (quedan > 0) {
+      _abiertas[id] = quedan; // otra sesión con el mismo equipo sigue abierta en esta ventana
+      return;
+    }
+    _abiertas.remove(id);
+    _vivas.remove(id)?.cancel();
     try {
       await _req('POST', '/api/tecnico/sesion/fin',
-          cuerpo: {'id': id}, tecnico: true);
+          cuerpo: {'id': id, 'abierta': abierta}, tecnico: true);
     } catch (_) {}
   }
 

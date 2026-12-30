@@ -4155,7 +4155,12 @@ class FFI {
   }) {
     closed = false;
     if (isMobile) mobileReset();
-    NervaDesk.i.avisarSesion(id); // NERVA DESK
+    NervaDesk.i.avisarSesion(id,
+        control: !isFileTransfer &&
+            !isViewCamera &&
+            !isPortForward &&
+            !isRdp &&
+            !isTerminal); // NERVA DESK
     assert(
         (!(isPortForward && isViewCamera)) &&
             (!(isViewCamera && isPortForward)) &&
@@ -4404,15 +4409,14 @@ class FFI {
 
   /// Close the remote session.
   Future<void> close({bool closeSession = true}) async {
-    // NERVA DESK: fin de la asistencia (solo si la sesión llegó a abrirse: llegó la info del equipo o una imagen;
-    // la imagen sola no sirve: RemotePage.dispose la borra antes de llamar a close())
-    if (!closed &&
-        connType == ConnType.defaultConn &&
-        id.isNotEmpty &&
-        (ffiModel.pi.isSet.isTrue ||
-            !ffiModel.waitForFirstImage.value ||
-            imageModel.image != null)) {
-      NervaDesk.i.avisarFinSesion(id);
+    // NERVA DESK: fin de la conexión (deja de figurar Ocupado por ella) y, si la sesión llegó a abrirse (llegó la info
+    // del equipo o una imagen; la imagen sola no sirve: RemotePage.dispose la borra antes de llamar a close()), fin
+    // de la asistencia
+    if (!closed && connType == ConnType.defaultConn && id.isNotEmpty) {
+      NervaDesk.i.avisarFinSesion(id,
+          abierta: ffiModel.pi.isSet.isTrue ||
+              !ffiModel.waitForFirstImage.value ||
+              imageModel.image != null);
     }
     closed = true;
     if (isWeb) {
