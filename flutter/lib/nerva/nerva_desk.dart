@@ -9,17 +9,19 @@
 // Toda la interfaz (taller y técnico) sigue el idioma de la PC.
 import 'dart:async';
 import 'dart:convert';
-import 'dart:io' show Directory, Platform;
+import 'dart:io' show Directory, File, Platform;
+import 'dart:typed_data';
 
 import 'package:get/get.dart';
 import 'package:path_provider/path_provider.dart';
 import 'package:window_manager/window_manager.dart';
 
-import '../common.dart' show showToast, mainGetBoolOption, start_service;
+import '../common.dart' show gFFI, showToast, mainGetBoolOption, start_service;
 import '../consts.dart';
 import '../models/platform_model.dart';
 // Cliente HTTP de RustDesk: respeta el proxy configurado en el programa (talleres con proxy).
 import '../utils/http_service.dart' as http;
+import 'nerva_recorte.dart';
 
 const String kNervaCentral = 'https://desk.devwdg.com';
 // Identifica al programa ante la central. No es secreta (va dentro del ejecutable): todo lo que
@@ -1170,6 +1172,42 @@ const Map<String, Map<String, String>> _textos = {
     'fr': 'Activation du service NervaDesk : Windows va demander l’autorisation et la fenêtre va se rouvrir.',
     'en': 'Turning on the NervaDesk service: Windows will ask for permission and the window will reopen.'
   },
+  'captura_guardada': {
+    'es': 'Captura guardada',
+    'it': 'Screenshot salvato',
+    'fr': 'Capture enregistrée',
+    'en': 'Screenshot saved'
+  },
+  'rec_ayuda': {
+    'es': 'Arrastrá para elegir la parte de la pantalla',
+    'it': 'Trascina per scegliere la parte dello schermo',
+    'fr': 'Faites glisser pour choisir la partie de l’écran',
+    'en': 'Drag to choose the part of the screen'
+  },
+  'rec_toda': {
+    'es': 'Toda la pantalla',
+    'it': 'Tutto lo schermo',
+    'fr': 'Tout l’écran',
+    'en': 'Whole screen'
+  },
+  'rec_listo': {
+    'es': 'Copiar y guardar',
+    'it': 'Copia e salva',
+    'fr': 'Copier et enregistrer',
+    'en': 'Copy and save'
+  },
+  'img_pegada': {
+    'es': 'Imagen pegada',
+    'it': 'Immagine incollata',
+    'fr': 'Image collée',
+    'en': 'Pasted image'
+  },
+  'pegar_titulo': {
+    'es': '¿Enviar esta imagen?',
+    'it': 'Inviare questa immagine?',
+    'fr': 'Envoyer cette image ?',
+    'en': 'Send this image?'
+  },
   'captura_ok': {
     'es': 'Captura guardada y copiada (Ctrl+V para pegarla)',
     'it': 'Screenshot salvato e copiato (Ctrl+V per incollarlo)',
@@ -1232,41 +1270,91 @@ const Map<String, Map<String, String>> _textos = {
   },
 };
 
-/// La captura de la pantalla del otro equipo (tecla Impr Pant o el menú de la sesión) se guarda sola en
-/// Descargas\NervaDesk capturas («Captura <taller o equipo> (<ID>) AAAA-MM-DD HH.MM.SS.png») y queda copiada en el
-/// portapapeles. [manejar] le pasa la acción al programa ("3:<ruta>"; devuelve "" si salió bien). Devuelve false si
-/// no se pudo: entonces sale el cuadro de siempre (Guardar como / Copiar / Cancelar), con la captura todavía guardada.
+/// La captura de la pantalla del otro equipo (tecla Impr Pant o el menú de la sesión): primero se elige la parte, al
+/// estilo Lightshot (nerva_recorte.dart); esa parte se guarda en Descargas\NervaDesk capturas («Captura <taller o
+/// equipo> (<ID>) AAAA-MM-DD HH.MM.SS.png») y queda copiada en el portapapeles. [manejar] le pasa la acción al
+/// programa (devuelve "" si salió bien). Devuelve false si no se pudo ni empezar: entonces sale el cuadro de siempre
+/// (Guardar como / Copiar / Cancelar), con la captura todavía guardada.
 Future<bool> nervaGuardarCaptura(String peerId, String equipo,
     Future<String> Function(String accion) manejar) async {
-  try {
-    final base = await getDownloadsDirectory();
-    if (base == null) return false;
-    final sep = Platform.pathSeparator;
-    final dir = Directory('${base.path}${sep}NervaDesk capturas');
-    await dir.create(recursive: true);
-    final id = peerId.replaceAll(' ', '');
-    final a = NervaDesk.i.agenda[id];
-    var nombre = (a == null ? '' : (a['nombre'] ?? '').toString()).trim();
-    if (nombre.isEmpty) nombre = equipo.trim();
-    nombre = nombre
-        .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), ' ')
-        .replaceAll(RegExp(r'\s+'), ' ')
-        .trim();
-    if (nombre.length > 60) nombre = nombre.substring(0, 60).trim();
-    final t = DateTime.now();
-    String d(int n) => n.toString().padLeft(2, '0');
-    final fecha =
-        '${t.year}-${d(t.month)}-${d(t.day)} ${d(t.hour)}.${d(t.minute)}.${d(t.second)}';
-    final quien = nombre.isEmpty ? id : '$nombre ($id)';
-    final ruta = '${dir.path}${sep}Captura $quien $fecha.png';
-    final res = await manejar('3:$ruta');
-    if (res.isNotEmpty) return false;
-    showToast('${nt('captura_ok')}\n${dir.path}',
-        timeout: const Duration(seconds: 5));
+  if (nervaRecorteAbierto) {
+    await manejar('2'); // ya se está eligiendo otra: esta se descarta
     return true;
+  }
+  final sep = Platform.pathSeparator;
+  final File tmp;
+  try {
+    final dt = Directory('${Directory.systemTemp.path}${sep}NervaDesk');
+    await dt.create(recursive: true);
+    tmp = File(
+        '${dt.path}${sep}captura-${DateTime.now().microsecondsSinceEpoch}.png');
+    // la captura entera a un archivo temporal ("0:<ruta>"); si falla, sigue guardada para el cuadro de siempre
+    if ((await manejar('0:${tmp.path}')).isNotEmpty) return false;
   } catch (_) {
     return false;
   }
+  try {
+    final completa = await tmp.readAsBytes();
+    Uint8List? png;
+    try {
+      png = await nervaRecortarCaptura(completa);
+    } catch (_) {
+      png = completa; // no se pudo mostrar para elegir: toda la pantalla, como antes
+    }
+    if (png == null) return true; // cancelada
+    final base =
+        await getDownloadsDirectory() ?? await getApplicationDocumentsDirectory();
+    final dir = Directory('${base.path}${sep}NervaDesk capturas');
+    await dir.create(recursive: true);
+    final ruta =
+        '${dir.path}${sep}Captura ${_quienCaptura(peerId, equipo)} ${_sello()}.png';
+    await File(ruta).writeAsBytes(png, flush: true);
+    // copiarla ("6:<ruta>": no usa la captura guardada)
+    final copiada = (await manejar('6:$ruta')).isEmpty;
+    showToast('${nt(copiada ? 'captura_ok' : 'captura_guardada')}\n${dir.path}',
+        timeout: const Duration(seconds: 5));
+  } catch (_) {
+    showToast(nt('g_error'));
+  } finally {
+    try {
+      await tmp.delete();
+    } catch (_) {}
+  }
+  return true;
+}
+
+String _quienCaptura(String peerId, String equipo) {
+  final id = peerId.replaceAll(' ', '');
+  final a = NervaDesk.i.agenda[id];
+  var nombre = (a == null ? '' : (a['nombre'] ?? '').toString()).trim();
+  if (nombre.isEmpty) nombre = equipo.trim();
+  nombre = nombre
+      .replaceAll(RegExp(r'[\\/:*?"<>|\x00-\x1F]'), ' ')
+      .replaceAll(RegExp(r'\s+'), ' ')
+      .trim();
+  if (nombre.length > 60) nombre = nombre.substring(0, 60).trim();
+  return nombre.isEmpty ? id : '$nombre ($id)';
+}
+
+String _sello() {
+  final t = DateTime.now();
+  String d(int n) => n.toString().padLeft(2, '0');
+  return '${t.year}-${d(t.month)}-${d(t.day)} ${d(t.hour)}.${d(t.minute)}.${d(t.second)}';
+}
+
+/// Pegar en el chat: si en el portapapeles hay una imagen (una captura, una foto copiada), la guarda como PNG en la
+/// carpeta temporal («Imagen pegada AAAA-MM-DD HH.MM.SS.png») y devuelve la ruta; si no hay, null.
+Future<String?> nervaImagenPegada() async {
+  try {
+    final sep = Platform.pathSeparator;
+    final dir = Directory('${Directory.systemTemp.path}${sep}NervaDesk');
+    await dir.create(recursive: true);
+    final ruta = '${dir.path}$sep${nt('img_pegada')} ${_sello()}.png';
+    final r = await bind.sessionHandleScreenshot(
+        sessionId: gFFI.sessionId, action: '5:$ruta');
+    if (r == '1' && await File(ruta).exists()) return ruta;
+  } catch (_) {}
+  return null;
 }
 
 /// Texto de la interfaz en el idioma de esta PC.

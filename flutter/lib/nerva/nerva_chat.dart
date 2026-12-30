@@ -1863,6 +1863,69 @@ class _ConversacionState extends State<_Conversacion> {
     }
   }
 
+  /// Pegar (Ctrl+V o botón derecho → Pegar): el texto como siempre; si no hay texto y hay una imagen (una captura,
+  /// una foto copiada), muestra la imagen y pregunta si se manda.
+  Future<void> _pegar() async {
+    final d = await Clipboard.getData(Clipboard.kTextPlain);
+    final t = d?.text ?? '';
+    if (t.isNotEmpty) {
+      _insertar(t);
+      return;
+    }
+    final ruta = await nervaImagenPegada();
+    if (ruta != null && mounted) _confirmarImagen(ruta);
+  }
+
+  void _insertar(String t) {
+    final v = _texto.value;
+    final s = v.selection.isValid
+        ? v.selection
+        : TextSelection.collapsed(offset: v.text.length);
+    var nuevo = v.text.replaceRange(s.start, s.end, t);
+    var pos = s.start + t.length;
+    if (nuevo.length > 2000) {
+      nuevo = nuevo.substring(0, 2000);
+      if (pos > 2000) pos = 2000;
+    }
+    _texto.value = TextEditingValue(
+        text: nuevo, selection: TextSelection.collapsed(offset: pos));
+    _foco.requestFocus();
+  }
+
+  void _confirmarImagen(String ruta) {
+    final salaI = sala;
+    void borrar() => File(ruta).delete().then((_) {}, onError: (_) {});
+    gFFI.dialogManager.show((setState, close, context) {
+      void enviar() {
+        close();
+        c.subirArchivos(salaI, [ruta]).whenComplete(borrar);
+      }
+
+      void cancelar() {
+        close();
+        borrar();
+      }
+
+      return CustomAlertDialog(
+        title: Text(nt('pegar_titulo')),
+        content: ConstrainedBox(
+          constraints: const BoxConstraints(
+              minWidth: 320, maxWidth: 480, maxHeight: 360),
+          child: ClipRRect(
+            borderRadius: BorderRadius.circular(6),
+            child: Image.file(File(ruta), fit: BoxFit.contain),
+          ),
+        ),
+        actions: [
+          dialogButton(nt('cancelar'), onPressed: cancelar, isOutline: true),
+          dialogButton(nt('enviar'), onPressed: enviar),
+        ],
+        onSubmit: enviar,
+        onCancel: cancelar,
+      );
+    });
+  }
+
   Future<void> _adjuntar() async {
     final r = await FilePicker.platform.pickFiles(allowMultiple: true);
     if (r == null) return;
@@ -2373,6 +2436,14 @@ class _ConversacionState extends State<_Conversacion> {
         Expanded(
           child: Focus(
             onKeyEvent: (node, e) {
+              // Ctrl+V: también imágenes (ver _pegar)
+              if (e is KeyDownEvent &&
+                  e.logicalKey == LogicalKeyboardKey.keyV &&
+                  HardwareKeyboard.instance.isControlPressed &&
+                  !HardwareKeyboard.instance.isAltPressed) {
+                _pegar();
+                return KeyEventResult.handled;
+              }
               if (e is KeyDownEvent &&
                   (e.logicalKey == LogicalKeyboardKey.enter ||
                       e.logicalKey == LogicalKeyboardKey.numpadEnter) &&
@@ -2388,6 +2459,25 @@ class _ConversacionState extends State<_Conversacion> {
               minLines: 1,
               maxLines: 5,
               maxLength: 2000,
+              // botón derecho → Pegar: también imágenes (Flutter no muestra «Pegar» si en el portapapeles no hay
+              // texto)
+              contextMenuBuilder: (context, s) {
+                final items = s.contextMenuButtonItems
+                    .where((b) => b.type != ContextMenuButtonType.paste)
+                    .toList();
+                final i = items
+                    .indexWhere((b) => b.type == ContextMenuButtonType.selectAll);
+                items.insert(
+                    i < 0 ? items.length : i,
+                    ContextMenuButtonItem(
+                        type: ContextMenuButtonType.paste,
+                        onPressed: () {
+                          ContextMenuController.removeAny();
+                          _pegar();
+                        }));
+                return AdaptiveTextSelectionToolbar.buttonItems(
+                    anchors: s.contextMenuAnchors, buttonItems: items);
+              },
               decoration: InputDecoration(
                 hintText: c.esTecnico ? nt('t_escribir') : nt('escribir'),
                 counterText: '',

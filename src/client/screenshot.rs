@@ -99,6 +99,11 @@ impl Screenshot {
     fn copy_to_clipboard(data: bytes::Bytes) {
         #[cfg(not(any(target_os = "android", target_os = "ios")))]
         {
+            // NERVA DESK: como imagen RGBA, así la pegan todos los programas (ver nerva_copiar_png); si no se puede
+            // leer el PNG, como antes
+            if nerva_copiar_png(&data).is_ok() {
+                return;
+            }
             let clips = vec![Clipboard {
                 compress: false,
                 content: data,
@@ -117,7 +122,100 @@ pub fn set_screenshot(data: bytes::Bytes) {
 }
 
 pub fn handle_screenshot(action: String) -> String {
+    // NERVA DESK: "5:<ruta>" y "6:<ruta>" son del portapapeles (chat y recorte) y no usan la captura guardada
+    #[cfg(not(any(target_os = "android", target_os = "ios")))]
+    if let Some(r) = nerva_portapapeles(&action) {
+        return r;
+    }
     SCREENSHOT.lock().unwrap().handle_screenshot(action)
+}
+
+// NERVA DESK: el portapapeles del chat y del recorte de la captura; no usan la captura guardada (las llama
+// handle_screenshot con la acción "5:<ruta>" o "6:<ruta>", ver nerva_portapapeles).
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn nerva_portapapeles(action: &str) -> Option<String> {
+    if let Some(ruta) = action.strip_prefix("5:") {
+        // si hay una imagen en el portapapeles, la guarda como PNG en <ruta>: "1"; si no hay, ""
+        return Some(match nerva_leer_imagen(ruta) {
+            Ok(true) => "1".to_owned(),
+            Ok(false) => "".to_owned(),
+            Err(e) => e.to_string(),
+        });
+    }
+    if let Some(ruta) = action.strip_prefix("6:") {
+        // el PNG de <ruta> al portapapeles: "" si salió bien
+        return Some(match nerva_copiar_archivo(ruta) {
+            Ok(()) => "".to_owned(),
+            Err(e) => e.to_string(),
+        });
+    }
+    None
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn nerva_leer_imagen(ruta: &str) -> ResultType<bool> {
+    let mut cb = arboard::Clipboard::new()?;
+    let formatos = [
+        arboard::ClipboardFormat::ImagePng,
+        arboard::ClipboardFormat::ImageRgba,
+    ];
+    let mut datos = Vec::new();
+    for i in 0..5 {
+        match cb.get_formats(&formatos) {
+            Ok(d) => {
+                datos = d;
+                break;
+            }
+            Err(arboard::Error::ClipboardOccupied) if i < 4 => {
+                std::thread::sleep(std::time::Duration::from_millis(60));
+            }
+            Err(e) => return Err(e.into()),
+        }
+    }
+    for d in datos {
+        match d {
+            arboard::ClipboardData::Image(arboard::ImageData::Png(png)) if !png.is_empty() => {
+                std::fs::write(ruta, png.as_ref())?;
+                return Ok(true);
+            }
+            arboard::ClipboardData::Image(arboard::ImageData::Rgba(rgba)) => {
+                if let Some(im) = image::RgbaImage::from_raw(
+                    rgba.width as u32,
+                    rgba.height as u32,
+                    rgba.bytes.into_owned(),
+                ) {
+                    im.save_with_format(ruta, image::ImageFormat::Png)?;
+                    return Ok(true);
+                }
+            }
+            _ => {}
+        }
+    }
+    Ok(false)
+}
+
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn nerva_copiar_archivo(ruta: &str) -> ResultType<()> {
+    let png = std::fs::read(ruta)?;
+    nerva_copiar_png(&png)
+}
+
+// Como imagen RGBA: arboard escribe PNG y además CF_DIBV5, así la pegan todos los programas (Paint, WhatsApp, Word,
+// el chat de NervaDesk). Solo como PNG la pegaban pocos.
+#[cfg(not(any(target_os = "android", target_os = "ios")))]
+fn nerva_copiar_png(png: &[u8]) -> ResultType<()> {
+    let im = image::load_from_memory_with_format(png, image::ImageFormat::Png)?.to_rgba8();
+    let (width, height) = im.dimensions();
+    let clips = vec![Clipboard {
+        compress: false,
+        content: bytes::Bytes::from(im.into_raw()),
+        format: ClipboardFormat::ImageRgba.into(),
+        width: width as i32,
+        height: height as i32,
+        ..Default::default()
+    }];
+    update_clipboard(clips, ClipboardSide::Client);
+    Ok(())
 }
 
 #[cfg(test)]
